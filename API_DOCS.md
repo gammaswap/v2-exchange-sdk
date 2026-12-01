@@ -589,6 +589,10 @@ Each item in `buys` and `sells` is the per-order item from an `L2Level.orders` a
 
 Submits a signed order and waits for the relayer response.
 
+Encode whole order quantities in base units. For example, five units are sent
+as `"5000000"` in the signed `size` field. The same rule applies to the
+replacement in `POST /cancel-replace`.
+
 #### Request Body
 
 | Field                 | Type    | Description                                   |

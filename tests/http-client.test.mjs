@@ -964,6 +964,33 @@ test("ExchangeClient rejects invalid signed action fields before posting", async
   assert.equal(mock.calls.length, 0);
 });
 
+test("ExchangeClient rejects fractional sizes on all order and replacement paths before HTTP", async () => {
+  const mock = createFetchMock(() => ({ data: { accepted: true } }));
+  const client = createExchangeClient({
+    apiUrl: "http://localhost:3000",
+    wallet: WALLET,
+    chainId: "31337",
+    fetch: mock.fetch,
+  });
+  const order = baseOrderInput({ size: "1.25" });
+  const replacement = baseCancelReplaceInput({ size: "1.25" });
+
+  for (const submit of [
+    () => client.placeOrder(order),
+    () => client.placeAgentOrder({ ...order, sender: MASTER }),
+    () => client.cancelReplaceOrder(replacement),
+    () => client.cancelReplaceAgentOrder({ ...replacement, sender: MASTER }),
+  ]) {
+    await assert.rejects(submit, (error) => {
+      assert.ok(error instanceof ProtocolValidationError);
+      assert.equal(error.issues[0]?.code, "invalid_value");
+      assert.equal(error.issues[0]?.path, "$.size");
+      return true;
+    });
+  }
+  assert.equal(mock.calls.length, 0);
+});
+
 test("ExchangeClient rejects agent action approvalNonce values at or below the minimum before posting", async () => {
   const mock = createFetchMock(() => ({ data: { accepted: true } }));
   const client = createExchangeClient({

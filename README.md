@@ -186,11 +186,17 @@ decimal strings at JSON boundaries.
 
 Order and transfer inputs use human decimal strings:
 
-- `size` and `amount` allow up to two decimal places.
+- `size` must represent a whole order quantity from `1` to `1000000000`.
+  For example, `"5"` and `"5.00"` both encode as `"5000000"` base units.
+- `amount` allows up to two decimal places.
 - `price` allows one decimal place and is interpreted as cents. For example,
   `99.9` becomes `999000n` in protocol units.
 - Invalid precision, zero amounts, out-of-range values, invalid nonces, and
   invalid hashes throw validation errors before the SDK sends a request.
+
+Order builders take sizes in base units and require a multiple of `1000000`.
+Historical signed orders can still be parsed, serialized, and verified by their
+original hash.
 
 Integer-only helpers are exported from `@gammaswap/v2-exchange-sdk/integer-inputs`
 for canonical unsigned decimal strings and bigint values. They intentionally
@@ -430,7 +436,7 @@ the configured wallet address as `sender`.
 | `epoch`            | Market epoch.                                                                                  |
 | `side`             | `false` for buy, `true` for sell.                                                              |
 | `price`            | Human decimal limit price string. One decimal place is allowed and interpreted as cents.       |
-| `size`             | Human decimal order size string. Up to two decimal places.                                     |
+| `size`             | Whole order quantity as a decimal string, for example `"5"`.                                   |
 | `amount`           | Human decimal withdrawal amount string. Up to two decimal places.                              |
 | `timeInForce`      | Optional time-in-force value: `GTC`, `FOK`, `IOC`, or `ALO`. Defaults to `TimeInForce.GTC`.    |
 | `nonce`            | Optional action nonce. Defaults to `nonceManager.next()`.                                      |

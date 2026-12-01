@@ -31,18 +31,19 @@ test("price input parser rejects invalid price inputs", () => {
   assertProtocolError(() => parsePriceInput("100"), "invalid_value", "$.price");
 });
 
-test("size input parser converts decimal sizes to six-decimal protocol units", () => {
-  assert.equal(parseSizeInput("0.01"), 10_000n);
+test("size input parser converts whole sizes to six-decimal protocol units", () => {
   assert.equal(parseSizeInput("1"), 1_000_000n);
-  assert.equal(parseSizeInput("100.25"), 100_250_000n);
+  assert.equal(parseSizeInput("100.00"), 100_000_000n);
   assert.equal(parseSizeInput("1000000000.00"), 1_000_000_000_000_000n);
 });
 
 test("size input parser rejects invalid size inputs", () => {
   assertProtocolError(() => parseSizeInput(1), "invalid_type", "$.size");
   assertProtocolError(() => parseSizeInput("0.001"), "invalid_decimal_string", "$.size");
+  assertProtocolError(() => parseSizeInput("0.01"), "invalid_value", "$.size");
+  assertProtocolError(() => parseSizeInput("100.25"), "invalid_value", "$.size");
   assertProtocolError(() => parseSizeInput("0"), "invalid_value", "$.size");
-  assertProtocolError(() => parseSizeInput("1000000000.01"), "invalid_value", "$.size");
+  assertProtocolError(() => parseSizeInput("1000000001"), "invalid_value", "$.size");
 });
 
 test("amount input parser converts decimal amounts to six-decimal protocol units", () => {
