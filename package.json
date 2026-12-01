@@ -1,6 +1,6 @@
 {
   "name": "@gammaswap/v2-exchange-sdk",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "TypeScript SDK for the GammaSwap v2 exchange.",
   "license": "MIT",
   "type": "module",
@@ -157,8 +157,7 @@
     "url": "git+ssh://git@github.com/gammaswap/v2-exchange-sdk.git"
   },
   "publishConfig": {
-    "access": "public",
-    "registry": "https://registry.npmjs.org/"
+    "registry": "https://npm.pkg.github.com/@gammaswap"
   },
   "bugs": {
     "url": "https://github.com/gammaswap/v2-exchange-sdk/issues"
