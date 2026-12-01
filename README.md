@@ -339,6 +339,9 @@ request options are supported by `ExchangeClient` action methods.
 - `getAssetAtEpoch({ assetId, epoch })` reads the state for the explicitly
   requested epoch, including that epoch's strike price, resolution price, and
   expiration.
+- Asset snapshots expose `totalVolume` and `totalMargin` as `bigint` when the
+  server reports them. Position snapshots expose `bookSeqId` as `bigint` when
+  present. Older servers can omit these fields.
 - `getResolutionPrice({ assetId, epoch })` fetches the resolution price for a
   specific asset and epoch from `/resolve/:assetId/:epoch`. It remains available
   for compatibility and for consumers that need the standalone resolution
@@ -635,12 +638,18 @@ ws.close();
 - `onTrade(update)`
 - `onCancel(update)`
 - `onResolution(update)`
+- `onResolutionAttempt(update)`
 - `onError(error)`
 - `onResyncRequired(assetId)`
 
 ### Notes:
 
 - One client can subscribe to multiple asset IDs.
+- Each subscription receives every epoch of its asset. Match `assetId` and
+  `epoch` before [reconciling updates with REST snapshots](WS_DOCS.md#client-reconciliation-rules).
+- `onUpdate` receives sequenced order, trade, cancel, and resolution updates.
+  `onResolutionAttempt` receives attempts with a candidate `data.price` of type
+  `bigint` or `null`. An attempt leaves the epoch open and carries no `seqId`.
 - Subscribing multiple handlers to the same asset ID sends one server
   subscription and fans updates out locally.
 - The unsubscribe function returned by `subscribeOrderBook()` removes only that

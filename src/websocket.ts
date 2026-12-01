@@ -7,11 +7,12 @@ import {
   type WebSocketLike,
 } from "./websocket-core.js";
 import type {
+  ExchangeWebSocketMessage,
   OrderBookSubscriptionHandlers,
   ProtocolBigNumberish,
   Unsubscribe,
   WebSocketMarketUpdate,
-  WebSocketMessage,
+  WebSocketResolutionAttemptUpdate,
 } from "./types.js";
 
 export type { WebSocketConstructorLike, WebSocketLike };
@@ -22,7 +23,7 @@ export interface ExchangeWebSocketClientOptions extends SubscriptionWebSocketCli
 
 export class ExchangeWebSocketClient extends BaseSubscriptionWebSocketClient<
   OrderBookSubscriptionHandlers,
-  WebSocketMessage
+  ExchangeWebSocketMessage
 > {
   constructor(options: ExchangeWebSocketClientOptions) {
     super(options, {
@@ -45,11 +46,11 @@ export class ExchangeWebSocketClient extends BaseSubscriptionWebSocketClient<
     await this.unsubscribeKey(normalizeAssetId(assetIdInput));
   }
 
-  protected parseMessage(input: unknown): WebSocketMessage {
-    return parseWebSocketMessage(input);
+  protected parseMessage(input: unknown): ExchangeWebSocketMessage {
+    return parseWebSocketMessage(input, { includeResolutionAttempts: true });
   }
 
-  protected handleMessage(message: WebSocketMessage): void {
+  protected handleMessage(message: ExchangeWebSocketMessage): void {
     if (message.type === "connected") {
       return;
     }
@@ -88,7 +89,9 @@ export class ExchangeWebSocketClient extends BaseSubscriptionWebSocketClient<
     this.resubscribeActiveAssets();
   }
 
-  private dispatchMarketUpdate(update: WebSocketMarketUpdate): void {
+  private dispatchMarketUpdate(
+    update: WebSocketMarketUpdate | WebSocketResolutionAttemptUpdate,
+  ): void {
     const assetId = update.assetId.toString();
     const handlersForAsset = this.subscriptions.get(assetId);
     if (handlersForAsset === undefined) {
@@ -101,10 +104,15 @@ export class ExchangeWebSocketClient extends BaseSubscriptionWebSocketClient<
   }
 
   private dispatchToHandler(
-    update: WebSocketMarketUpdate,
+    update: WebSocketMarketUpdate | WebSocketResolutionAttemptUpdate,
     handlers: OrderBookSubscriptionHandlers,
     assetId: string,
   ): void {
+    if (update.type === "resolution_attempt") {
+      this.callHandler(() => handlers.onResolutionAttempt?.(update), handlers, assetId);
+      return;
+    }
+
     this.callHandler(() => handlers.onUpdate?.(update), handlers, assetId);
 
     if (update.type === "order") {

@@ -12,12 +12,14 @@ export type ProtocolInput<T> = {
       : T[K];
 };
 
+type ProtocolJsonValue<T> = T extends bigint
+  ? DecimalString
+  : T extends object
+    ? ProtocolJson<T>
+    : T;
+
 export type ProtocolJson<T> = {
-  [K in keyof T]: T[K] extends bigint
-    ? DecimalString
-    : T[K] extends object
-      ? ProtocolJson<T[K]>
-      : T[K];
+  [K in keyof T]: ProtocolJsonValue<T[K]>;
 };
 
 export interface Auth {
@@ -472,6 +474,8 @@ export interface AssetSnapshot {
   assetType: bigint;
   strikePrice: bigint;
   resolutionPrice: bigint;
+  totalVolume?: bigint;
+  totalMargin?: bigint;
   isResolved: boolean;
   ledger: Address;
 }
@@ -494,6 +498,7 @@ export interface PositionResponse {
   assetId: bigint;
   epoch: bigint;
   ts: bigint;
+  bookSeqId?: bigint;
   size: bigint;
   margin: bigint;
   balance: bigint;
@@ -755,6 +760,7 @@ export interface OrderEvent {
 }
 
 export interface TradeEvent {
+  id?: bigint;
   orderId: string;
   assetId: bigint;
   epoch: bigint;
@@ -777,11 +783,22 @@ export interface CancelEvent {
 }
 
 export interface ResolutionEvent {
+  id?: bigint;
   orderId: string;
   assetId: bigint;
   epoch: bigint;
   price: bigint;
   arrivalTime: bigint;
+}
+
+export interface ResolutionAttemptEvent {
+  orderId: string;
+  assetId: bigint;
+  epoch: bigint;
+  price: bigint | null;
+  arrivalTime: bigint;
+  strategy: bigint;
+  sources: bigint;
 }
 
 export interface ClaimEvent {
@@ -853,10 +870,19 @@ export interface WebSocketResolutionUpdate {
   data: ResolutionEvent;
 }
 
+export interface WebSocketResolutionAttemptUpdate {
+  type: "resolution_attempt";
+  assetId: bigint;
+  epoch: bigint;
+  data: ResolutionAttemptEvent;
+}
+
 export type WebSocketMarketUpdate =
   WebSocketOrderUpdate | WebSocketTradeUpdate | WebSocketCancelUpdate | WebSocketResolutionUpdate;
 
 export type WebSocketMessage = WebSocketControlMessage | WebSocketMarketUpdate;
+
+export type ExchangeWebSocketMessage = WebSocketMessage | WebSocketResolutionAttemptUpdate;
 
 export interface OrderBookSubscriptionHandlers {
   onUpdate?: (update: WebSocketMarketUpdate) => void;
@@ -864,6 +890,7 @@ export interface OrderBookSubscriptionHandlers {
   onTrade?: (update: WebSocketTradeUpdate) => void;
   onCancel?: (update: WebSocketCancelUpdate) => void;
   onResolution?: (update: WebSocketResolutionUpdate) => void;
+  onResolutionAttempt?: (update: WebSocketResolutionAttemptUpdate) => void;
   onError?: (error: unknown) => void;
   onResyncRequired?: (assetId: string) => void;
 }
