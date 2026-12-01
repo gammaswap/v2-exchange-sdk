@@ -8,8 +8,8 @@ const EXCHANGE_ADDRESS = "0x21506cb57E2897F33f219d692Ab20c63057bA92A";
 const RPC_URL = process.env.RPC_URL?.trim() || "https://sepolia.base.org";
 const BATCH_SIZE = 10;
 const BALANCE_OF_ABI = [
-    "function balanceOf(address account) view returns (uint256)",
-    "function totalBalance() view returns (uint256)"
+  "function balanceOf(address account) view returns (uint256)",
+  "function totalBalance() view returns (uint256)",
 ];
 const TOTAL_MARGIN_ABI = ["function totalMarginByLedger(address account) view returns (uint256)"];
 
@@ -48,8 +48,9 @@ async function main(): Promise<void> {
     console.log(`Total balances (base units): ${mTotalBalance.toString()}`);
 
     const _contract = new Contract(EXCHANGE_ADDRESS, TOTAL_MARGIN_ABI, provider);
-    const totalMargin = _contract.getFunction<ContractMethod<string[], bigint>>("totalMarginByLedger");
-    const mTotalMargin = await totalMargin.staticCall(LEDGER_ADDRESS)
+    const totalMargin =
+      _contract.getFunction<ContractMethod<string[], bigint>>("totalMarginByLedger");
+    const mTotalMargin = await totalMargin.staticCall(LEDGER_ADDRESS);
     console.log(`Total margin (base units): ${mTotalMargin.toString()}`);
     console.log("Total combined (base units):", (totalAccountBalances + mTotalMargin).toString());
   } finally {
