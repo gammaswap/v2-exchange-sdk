@@ -20,6 +20,7 @@ import {
 } from "@gammaswap/v2-exchange-sdk/hashing";
 import {
   assetSnapshotSchema,
+  balanceResponseSchema,
   parseEip712CancelReplace,
   parseEip712Order,
   positionResponseSchema,
@@ -316,6 +317,13 @@ test("InfoClient implements the GET routes used by src/test examples", async () 
   assert.equal(Object.hasOwn(positionResponseSchema.serialize(position.data), "bookSeqId"), false);
   assert.equal(balance.data.balance, 1000000n);
   assert.equal(balance.data.ts, 1700000000n);
+  for (const [data, schema] of [
+    [balance.data, balanceResponseSchema],
+    [position.data, positionResponseSchema],
+  ]) {
+    assert.equal(Object.hasOwn(data, "txId"), false);
+    assert.equal(Object.hasOwn(schema.serialize(data), "txId"), false);
+  }
 
   assert.deepEqual(
     mock.calls.map((call) => call.url),
@@ -338,6 +346,46 @@ test("InfoClient implements the GET routes used by src/test examples", async () 
     ],
   );
   assert.ok(mock.calls.every((call) => call.init.method === "GET"));
+});
+
+test("InfoClient preserves balance and position transaction IDs exactly", async () => {
+  const balancePath = `/api/balance/${MASTER}`;
+  const positionPath = `/api/position/${MASTER}/2/3`;
+  for (const txId of ["0", "9007199254740993", (2n ** 256n - 1n).toString()]) {
+    const mock = createFetchMock((call) => ({
+      data: { ...infoResponse(new URL(call.url).pathname), txId },
+    }));
+    const client = createInfoClient({ apiUrl: "http://localhost:3000/api", fetch: mock.fetch });
+    const balance = await client.getBalance(MASTER);
+    const position = await client.getPosition({ account: MASTER, assetId: "2", epoch: "3" });
+
+    for (const [data, schema, path] of [
+      [balance.data, balanceResponseSchema, balancePath],
+      [position.data, positionResponseSchema, positionPath],
+    ]) {
+      assert.equal(data.txId, BigInt(txId));
+      assert.deepEqual(schema.serialize(data), { ...infoResponse(path), ts: "1700000000", txId });
+    }
+  }
+});
+
+test("InfoClient rejects malformed transaction IDs in balance and position responses", async () => {
+  for (const txId of [1, null, "-1", "01", "1.5", "invalid", (2n ** 256n).toString()]) {
+    const mock = createFetchMock((call) => ({
+      data: { ...infoResponse(new URL(call.url).pathname), txId },
+    }));
+    const client = createInfoClient({ apiUrl: "http://localhost:3000/api", fetch: mock.fetch });
+    for (const read of [
+      () => client.getBalance(MASTER),
+      () => client.getPosition({ account: MASTER, assetId: "2", epoch: "3" }),
+    ]) {
+      await assert.rejects(read, (error) => {
+        assert.ok(error instanceof ProtocolValidationError);
+        assert.equal(error.issues[0]?.path, "$.txId");
+        return true;
+      });
+    }
+  }
 });
 
 test("InfoClient preserves asset totals and the position book sequence as exact integers", async () => {

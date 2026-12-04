@@ -489,6 +489,7 @@ export interface HealthResponse {
 export interface BalanceResponse {
   account: Address;
   ts: bigint;
+  txId?: bigint;
   balance: bigint;
   pending: bigint;
 }
@@ -498,6 +499,7 @@ export interface PositionResponse {
   assetId: bigint;
   epoch: bigint;
   ts: bigint;
+  txId?: bigint;
   bookSeqId?: bigint;
   size: bigint;
   margin: bigint;

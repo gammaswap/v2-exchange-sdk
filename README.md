@@ -348,6 +348,10 @@ request options are supported by `ExchangeClient` action methods.
 - Asset snapshots expose `totalVolume` and `totalMargin` as `bigint` when the
   server reports them. Position snapshots expose `bookSeqId` as `bigint` when
   present. Older servers can omit these fields.
+- Balance and position snapshots expose `txId` as `bigint` when reported by the
+  server. It identifies the ledger transaction that last updated the returned
+  state and may await on-chain submission or confirmation. Initialized state
+  reports `0n`. Older servers can omit this field.
 - `getResolutionPrice({ assetId, epoch })` fetches the resolution price for a
   specific asset and epoch from `/resolve/:assetId/:epoch`. It remains available
   for compatibility and for consumers that need the standalone resolution

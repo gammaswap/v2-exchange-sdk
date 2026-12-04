@@ -313,6 +313,8 @@ Example:
 
 Returns the current balance snapshot for an account.
 
+`txId` exposes `StateBalance.lastTxId`, the ledger transaction ID recorded on the returned balance state. It is a decimal string and is `"0"` for initialized state. It may refer to a transaction awaiting on-chain submission or confirmation.
+
 #### Path Parameters
 
 | Field     | Type    | Description               |
@@ -321,12 +323,13 @@ Returns the current balance snapshot for an account.
 
 #### Response: 200
 
-| Field     | Type    | Description                                                 |
-| --------- | ------- | ----------------------------------------------------------- |
-| `account` | address | Account address for the snapshot.                           |
-| `ts`      | number  | Timestamp generated when the snapshot response is returned. |
-| `balance` | string  | Available ledger balance.                                   |
-| `pending` | string  | Pending ledger balance.                                     |
+| Field     | Type    | Description                                                                           |
+| --------- | ------- | ------------------------------------------------------------------------------------- |
+| `account` | address | Account address for the snapshot.                                                     |
+| `ts`      | number  | Timestamp generated when the snapshot response is returned.                           |
+| `txId`    | string  | Ledger transaction ID recorded on this balance state, or `"0"` for initialized state. |
+| `balance` | string  | Available ledger balance.                                                             |
+| `pending` | string  | Pending ledger balance.                                                               |
 
 #### Errors
 
@@ -349,6 +352,8 @@ Returns the current balance snapshot for an account.
 
 Returns the position snapshot for an account in a market epoch.
 
+`txId` exposes `StatePosition.lastTxId`, the ledger transaction ID recorded on the returned position state. It is a decimal string and is `"0"` for initialized state. It may refer to a transaction awaiting on-chain submission or confirmation. `bookSeqId` tracks order-book updates for this asset and epoch.
+
 #### Path Parameters
 
 | Field     | Type    | Description               |
@@ -365,6 +370,7 @@ Returns the position snapshot for an account in a market epoch.
 | `assetId`   | string  | Market asset id.                                                                                                   |
 | `epoch`     | string  | Market epoch.                                                                                                      |
 | `ts`        | number  | Position snapshot timestamp.                                                                                       |
+| `txId`      | string  | Ledger transaction ID recorded on this position state, or `"0"` for initialized state.                             |
 | `bookSeqId` | string  | Last order-book sequence reflected in the position for this asset and epoch, or `"0"` when none has been recorded. |
 | `size`      | string  | Position size.                                                                                                     |
 | `margin`    | string  | Position margin.                                                                                                   |

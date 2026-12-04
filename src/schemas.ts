@@ -754,6 +754,7 @@ export const healthResponseSchema = objectSchema<HealthResponse>({
 export const balanceResponseSchema = objectSchema<BalanceResponse>({
   account: address,
   ts: jsonUint64,
+  txId: optional(uint256),
   balance: uint256,
   pending: uint256,
 });
@@ -763,6 +764,7 @@ export const positionResponseSchema = objectSchema<PositionResponse>({
   assetId: uint256,
   epoch: uint32,
   ts: jsonUint64,
+  txId: optional(uint256),
   bookSeqId: optional(uint64),
   size: uint256,
   margin: uint256,
