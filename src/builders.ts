@@ -1,4 +1,5 @@
 import { OrderType } from "./constants.js";
+import { assertWholeOrderSize } from "./decimal-inputs.js";
 import {
   parseEip712AgentApproval,
   parseEip712ApproveAgent,
@@ -129,7 +130,9 @@ export type BuildOnchainDepositInput = Omit<Eip712OnchainDepositInput, "typ">;
 export type BuildAgentApprovalInput = Omit<Eip712AgentApprovalInput, "approvalSignature">;
 
 export function buildOrder(input: BuildOrderInput): Eip712Order {
-  return parseEip712Order({ ...input, typ: OrderType.FILL });
+  const order = parseEip712Order({ ...input, typ: OrderType.FILL });
+  assertWholeOrderSize(order.size);
+  return order;
 }
 
 export const buildFillOrder = buildOrder;
@@ -261,7 +264,9 @@ export interface BuildSignedInvalidateMessageInput extends Omit<
 }
 
 export function buildSignedOrderMessage(input: BuildSignedOrderMessageInput): SignedOrderMessage {
-  return parseSignedOrderMessage(input);
+  const message = parseSignedOrderMessage(input);
+  assertWholeOrderSize(message.order.size, "$.order.size");
+  return message;
 }
 
 export function buildSignedCancelMessage(
@@ -273,7 +278,9 @@ export function buildSignedCancelMessage(
 export function buildSignedCancelReplaceMessage(
   input: BuildSignedCancelReplaceMessageInput,
 ): SignedCancelReplaceMessage {
-  return parseSignedCancelReplaceMessage(input);
+  const message = parseSignedCancelReplaceMessage(input);
+  assertWholeOrderSize(message.replacement.size, "$.replacement.size");
+  return message;
 }
 
 export function buildSignedClaimMessage(input: BuildSignedClaimMessageInput): SignedClaimMessage {

@@ -6,13 +6,14 @@ export const PROTOCOL_DECIMALS = 6;
 export const SIZE_AMOUNT_INPUT_DECIMALS = 2;
 export const PRICE_INPUT_DECIMALS = 1;
 
+const PROTOCOL_SCALE = 1_000_000n;
+
 export const MIN_PRICE_PROTOCOL_UNITS = 1_000n;
 export const MAX_PRICE_PROTOCOL_UNITS = 999_000n;
-export const MIN_SIZE_PROTOCOL_UNITS = 10_000n;
+export const MIN_SIZE_PROTOCOL_UNITS = PROTOCOL_SCALE;
 export const MAX_SIZE_PROTOCOL_UNITS = 1_000_000_000_000_000n;
 export const MAX_AMOUNT_PROTOCOL_UNITS = MAX_SIZE_PROTOCOL_UNITS;
 
-const PROTOCOL_SCALE = 1_000_000n;
 const PRICE_TENTH_CENT_TO_PROTOCOL_UNITS = 1_000n;
 const MIN_PRICE_TENTH_CENTS = 1n;
 const MAX_PRICE_TENTH_CENTS = 999n;
@@ -41,16 +42,27 @@ export function parsePriceInput(input: HumanDecimalString, path = "$.price"): bi
 
 export function parseSizeInput(input: HumanDecimalString, path = "$.size"): bigint {
   const size = parseDecimalInputToProtocolUnits(input, path, "size", SIZE_AMOUNT_INPUT_DECIMALS);
+  assertWholeOrderSize(size, path);
 
   if (size < MIN_SIZE_PROTOCOL_UNITS || size > MAX_SIZE_PROTOCOL_UNITS) {
     throw createProtocolValidationError(
       "invalid_value",
       path,
-      "size must be between 0.01 and 1000000000",
+      "size must be between 1 and 1000000000",
     );
   }
 
   return size;
+}
+
+export function assertWholeOrderSize(sizeInBaseUnits: bigint, path = "$.size"): void {
+  if (sizeInBaseUnits % PROTOCOL_SCALE !== 0n) {
+    throw createProtocolValidationError(
+      "invalid_value",
+      path,
+      "size must be a whole order quantity",
+    );
+  }
 }
 
 export function parseAmountInput(input: HumanDecimalString, path = "$.amount"): bigint {

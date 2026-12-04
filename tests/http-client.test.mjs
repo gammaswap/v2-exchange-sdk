@@ -18,7 +18,13 @@ import {
   hashCancelReplaceOrderJS,
   hashFillOrderJS,
 } from "@gammaswap/v2-exchange-sdk/hashing";
-import { parseEip712CancelReplace, parseEip712Order } from "@gammaswap/v2-exchange-sdk/schemas";
+import {
+  assetSnapshotSchema,
+  balanceResponseSchema,
+  parseEip712CancelReplace,
+  parseEip712Order,
+  positionResponseSchema,
+} from "@gammaswap/v2-exchange-sdk/schemas";
 import { validateSignatureJS } from "@gammaswap/v2-exchange-sdk/signing";
 
 const WALLET = new Wallet(`0x${"11".repeat(32)}`);
@@ -283,7 +289,7 @@ test("InfoClient implements the GET routes used by src/test examples", async () 
   });
 
   await client.getHealth();
-  await client.getAsset("1");
+  const currentAsset = await client.getAsset("1");
   const historicalAsset = await client.getAssetAtEpoch({ assetId: "2", epoch: "3" });
   await client.getResolutionPrice({ assetId: "2", epoch: "3" });
   await client.getLastResolutionPrice("2");
@@ -291,7 +297,7 @@ test("InfoClient implements the GET routes used by src/test examples", async () 
   await client.getOrderBook({ assetId: "2", epoch: "3" });
   await client.getBookOrders({ assetId: "2", epoch: "3", account: MASTER });
   await client.getTopOfBook({ assetId: "2", epoch: "3" });
-  await client.getPosition({ account: MASTER, assetId: "2", epoch: "3" });
+  const position = await client.getPosition({ account: MASTER, assetId: "2", epoch: "3" });
   await client.getClaimable({ account: MASTER, assetId: "2", epoch: "3" });
   await client.getMarkPrice("2");
   await client.getSettlementPrice({ assetId: "2", epoch: "3" });
@@ -301,8 +307,23 @@ test("InfoClient implements the GET routes used by src/test examples", async () 
   assert.deepEqual(config.data, exchangeConfig());
   assert.equal(historicalAsset.data.epoch, 3n);
   assert.equal(historicalAsset.data.resolutionPrice, 0n);
+  for (const { data } of [currentAsset, historicalAsset]) {
+    assert.equal(Object.hasOwn(data, "totalVolume"), false);
+    assert.equal(Object.hasOwn(data, "totalMargin"), false);
+    assert.equal(Object.hasOwn(assetSnapshotSchema.serialize(data), "totalVolume"), false);
+    assert.equal(Object.hasOwn(assetSnapshotSchema.serialize(data), "totalMargin"), false);
+  }
+  assert.equal(Object.hasOwn(position.data, "bookSeqId"), false);
+  assert.equal(Object.hasOwn(positionResponseSchema.serialize(position.data), "bookSeqId"), false);
   assert.equal(balance.data.balance, 1000000n);
   assert.equal(balance.data.ts, 1700000000n);
+  for (const [data, schema] of [
+    [balance.data, balanceResponseSchema],
+    [position.data, positionResponseSchema],
+  ]) {
+    assert.equal(Object.hasOwn(data, "txId"), false);
+    assert.equal(Object.hasOwn(schema.serialize(data), "txId"), false);
+  }
 
   assert.deepEqual(
     mock.calls.map((call) => call.url),
@@ -325,6 +346,83 @@ test("InfoClient implements the GET routes used by src/test examples", async () 
     ],
   );
   assert.ok(mock.calls.every((call) => call.init.method === "GET"));
+});
+
+test("InfoClient preserves balance and position transaction IDs exactly", async () => {
+  const balancePath = `/api/balance/${MASTER}`;
+  const positionPath = `/api/position/${MASTER}/2/3`;
+  for (const txId of ["0", "9007199254740993", (2n ** 256n - 1n).toString()]) {
+    const mock = createFetchMock((call) => ({
+      data: { ...infoResponse(new URL(call.url).pathname), txId },
+    }));
+    const client = createInfoClient({ apiUrl: "http://localhost:3000/api", fetch: mock.fetch });
+    const balance = await client.getBalance(MASTER);
+    const position = await client.getPosition({ account: MASTER, assetId: "2", epoch: "3" });
+
+    for (const [data, schema, path] of [
+      [balance.data, balanceResponseSchema, balancePath],
+      [position.data, positionResponseSchema, positionPath],
+    ]) {
+      assert.equal(data.txId, BigInt(txId));
+      assert.deepEqual(schema.serialize(data), { ...infoResponse(path), ts: "1700000000", txId });
+    }
+  }
+});
+
+test("InfoClient rejects malformed transaction IDs in balance and position responses", async () => {
+  for (const txId of [1, null, "-1", "01", "1.5", "invalid", (2n ** 256n).toString()]) {
+    const mock = createFetchMock((call) => ({
+      data: { ...infoResponse(new URL(call.url).pathname), txId },
+    }));
+    const client = createInfoClient({ apiUrl: "http://localhost:3000/api", fetch: mock.fetch });
+    for (const read of [
+      () => client.getBalance(MASTER),
+      () => client.getPosition({ account: MASTER, assetId: "2", epoch: "3" }),
+    ]) {
+      await assert.rejects(read, (error) => {
+        assert.ok(error instanceof ProtocolValidationError);
+        assert.equal(error.issues[0]?.path, "$.txId");
+        return true;
+      });
+    }
+  }
+});
+
+test("InfoClient preserves asset totals and the position book sequence as exact integers", async () => {
+  const current = assetSnapshot({ totalVolume: "9007199254740993", totalMargin: "0" });
+  const historical = assetSnapshot({
+    assetId: "2",
+    epoch: "3",
+    totalVolume: "0",
+    totalMargin: "9007199254740995",
+  });
+  const positionPath = `/api/position/${MASTER}/2/3`;
+  const position = { ...infoResponse(positionPath), bookSeqId: "9007199254740997" };
+  const mock = createFetchMock((call) => {
+    const pathname = new URL(call.url).pathname;
+    if (pathname === "/api/asset/1") return { data: current };
+    if (pathname === "/api/asset/2/3") return { data: historical };
+    assert.equal(pathname, positionPath);
+    return { data: position };
+  });
+  const client = createInfoClient({ apiUrl: "http://localhost:3000/api", fetch: mock.fetch });
+
+  const currentAsset = await client.getAsset("1");
+  const historicalAsset = await client.getAssetAtEpoch({ assetId: "2", epoch: "3" });
+  const accountPosition = await client.getPosition({ account: MASTER, assetId: "2", epoch: "3" });
+
+  assert.equal(currentAsset.data.totalVolume, 9007199254740993n);
+  assert.equal(currentAsset.data.totalMargin, 0n);
+  assert.equal(historicalAsset.data.totalVolume, 0n);
+  assert.equal(historicalAsset.data.totalMargin, 9007199254740995n);
+  assert.equal(accountPosition.data.bookSeqId, 9007199254740997n);
+  assert.deepEqual(assetSnapshotSchema.serialize(currentAsset.data), current);
+  assert.deepEqual(assetSnapshotSchema.serialize(historicalAsset.data), historical);
+  assert.deepEqual(positionResponseSchema.serialize(accountPosition.data), {
+    ...position,
+    ts: "1700000000",
+  });
+  assert.equal(positionResponseSchema.parse({ ...position, bookSeqId: "0" }).bookSeqId, 0n);
 });
 
 test("ExchangeClient signs and posts regular order, cancel, claim, withdrawal, approve, and revoke actions", async () => {
@@ -663,6 +761,18 @@ test("InfoClient validates every informational response shape", async () => {
       path: "$.expiration",
     },
     {
+      name: "current asset total volume",
+      call: (client) => client.getAsset("1"),
+      data: assetSnapshot({ totalVolume: 1 }),
+      path: "$.totalVolume",
+    },
+    {
+      name: "historical asset total margin",
+      call: (client) => client.getAssetAtEpoch({ assetId: "1", epoch: "2" }),
+      data: assetSnapshot({ totalMargin: null }),
+      path: "$.totalMargin",
+    },
+    {
       name: "resolution price",
       call: (client) => client.getResolutionPrice({ assetId: "1", epoch: "2" }),
       data: { assetId: "1", epoch: "2", id: "3", ts: "4", price: "invalid", isNull: false },
@@ -725,6 +835,12 @@ test("InfoClient validates every informational response shape", async () => {
         pSide: false,
       },
       path: "$.size",
+    },
+    {
+      name: "position book sequence",
+      call: (client) => client.getPosition({ account: MASTER, assetId: "2", epoch: "3" }),
+      data: { ...infoResponse(`/api/position/${MASTER}/2/3`), bookSeqId: "18446744073709551616" },
+      path: "$.bookSeqId",
     },
     {
       name: "claimable",
@@ -893,6 +1009,33 @@ test("ExchangeClient rejects invalid signed action fields before posting", async
       return true;
     },
   );
+  assert.equal(mock.calls.length, 0);
+});
+
+test("ExchangeClient rejects fractional sizes on all order and replacement paths before HTTP", async () => {
+  const mock = createFetchMock(() => ({ data: { accepted: true } }));
+  const client = createExchangeClient({
+    apiUrl: "http://localhost:3000",
+    wallet: WALLET,
+    chainId: "31337",
+    fetch: mock.fetch,
+  });
+  const order = baseOrderInput({ size: "1.25" });
+  const replacement = baseCancelReplaceInput({ size: "1.25" });
+
+  for (const submit of [
+    () => client.placeOrder(order),
+    () => client.placeAgentOrder({ ...order, sender: MASTER }),
+    () => client.cancelReplaceOrder(replacement),
+    () => client.cancelReplaceAgentOrder({ ...replacement, sender: MASTER }),
+  ]) {
+    await assert.rejects(submit, (error) => {
+      assert.ok(error instanceof ProtocolValidationError);
+      assert.equal(error.issues[0]?.code, "invalid_value");
+      assert.equal(error.issues[0]?.path, "$.size");
+      return true;
+    });
+  }
   assert.equal(mock.calls.length, 0);
 });
 

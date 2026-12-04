@@ -493,13 +493,15 @@ export class ExchangeClient {
     input: ExactInput<PlaceAgentOrderInput, TInput>,
     options?: HttpRequestOptions,
   ): Promise<ExchangeActionResult<JsonSignedOrderMessage>> {
+    const price = parsePriceInput(input.price);
+    const size = parseSizeInput(input.size);
     const approvalNonce = parseAgentActionApprovalNonce(
       input.approvalNonce ?? (await this.info.getAgentApprovalNonce(input.sender, options)),
     );
     const order = buildOrder({
       ...input,
-      price: parsePriceInput(input.price),
-      size: parseSizeInput(input.size),
+      price,
+      size,
       timeInForce: input.timeInForce ?? TimeInForce.GTC,
       nonce: input.nonce ?? this.nonceManager.next(),
       signer: this.wallet.address,
@@ -612,14 +614,16 @@ export class ExchangeClient {
   ): Promise<ExchangeActionResult<JsonSignedCancelReplaceMessage>> {
     assertNonZeroCancelReplaceHash(input.cancelOrderHash);
 
+    const price = parsePriceInput(input.price);
+    const size = parseSizeInput(input.size);
     const approvalNonce = parseAgentActionApprovalNonce(
       input.approvalNonce ?? (await this.info.getAgentApprovalNonce(input.sender, options)),
     );
     return this.signAndPostCancelReplace(
       {
         ...input,
-        price: parsePriceInput(input.price),
-        size: parseSizeInput(input.size),
+        price,
+        size,
         timeInForce: input.timeInForce ?? TimeInForce.GTC,
         replacementNonce: input.replacementNonce ?? this.nonceManager.next(),
         nonce: input.nonce ?? this.nonceManager.next(),

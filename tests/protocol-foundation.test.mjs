@@ -444,6 +444,43 @@ test("signed message builders validate wrappers and serialize decimal JSON", () 
   }
 });
 
+test("order builders reject fractional sizes while historical signed orders still round-trip", () => {
+  const fractionalOrder = { ...orderJson, size: "1250000" };
+  const wrapper = { chainId: "31337", orderHash: ORDER_HASH, signature: SIGNATURE };
+  const signedOrder = { ...wrapper, order: fractionalOrder };
+  const signedReplacement = {
+    ...wrapper,
+    cancelReplace: cancelReplaceJson,
+    replacement: fractionalOrder,
+    replacementOrderHash: REPLACEMENT_ORDER_HASH,
+    replacementSignature: SIGNATURE,
+  };
+
+  for (const [build, path] of [
+    [() => builders.buildOrder(withoutTyp(fractionalOrder)), "$.size"],
+    [() => builders.buildSignedOrderMessageJson(signedOrder), "$.order.size"],
+    [() => builders.buildSignedCancelReplaceMessageJson(signedReplacement), "$.replacement.size"],
+  ]) {
+    assert.throws(build, (error) => {
+      assert.ok(error instanceof ProtocolValidationError);
+      assert.equal(error.issues[0]?.code, "invalid_value");
+      assert.equal(error.issues[0]?.path, path);
+      return true;
+    });
+  }
+
+  assert.deepEqual(
+    schemas.toJsonSignedOrderMessage(schemas.parseSignedOrderMessage(signedOrder)),
+    signedOrder,
+  );
+  assert.deepEqual(
+    schemas.toJsonSignedCancelReplaceMessage(
+      schemas.parseSignedCancelReplaceMessage(signedReplacement),
+    ),
+    signedReplacement,
+  );
+});
+
 test("canonical JSON serialization is deterministic", () => {
   const order = schemas.parseEip712Order(orderJson);
 

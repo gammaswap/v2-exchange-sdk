@@ -27,6 +27,7 @@ import type {
   Eip712Withdrawal,
   ExchangeChainConfig,
   ExchangeContracts,
+  ExchangeWebSocketMessage,
   GetAgentApprovalRequest,
   GetAssetRequest,
   GetAssetAtEpochRequest,
@@ -60,6 +61,7 @@ import type {
   OracleWebSocketMessage,
   OrderEvent,
   ProtocolJson,
+  ResolutionAttemptEvent,
   ResolutionEvent,
   SignedApproveAgentMessage,
   SignedCancelMessage,
@@ -89,12 +91,13 @@ interface InternalProtocolSchema<T extends object> extends ProtocolSchema<T> {
 }
 
 interface FieldSpec<T> {
+  optional?: true;
   parse(input: unknown, path: string): T;
   serialize(value: T): unknown;
 }
 
 type FieldSpecs<T extends object> = {
-  [K in keyof T]: FieldSpec<T[K]>;
+  [K in keyof T]-?: FieldSpec<T[K]>;
 };
 
 export type Eip712Action =
@@ -145,11 +148,15 @@ function objectSchema<T extends object>(fields: FieldSpecs<T>): InternalProtocol
     const result = {} as T;
     for (const key of Object.keys(fields) as Array<keyof T>) {
       const fieldPath = `${path}.${String(key)}`;
+      const field = fields[key];
       if (!Object.hasOwn(record, String(key))) {
+        if (field.optional) {
+          continue;
+        }
         throw createProtocolValidationError("missing_field", fieldPath, "field is required");
       }
 
-      result[key] = fields[key].parse(record[String(key)], fieldPath);
+      result[key] = field.parse(record[String(key)], fieldPath);
     }
 
     return result;
@@ -158,7 +165,12 @@ function objectSchema<T extends object>(fields: FieldSpecs<T>): InternalProtocol
   const serialize = (value: T): ProtocolJson<T> => {
     const output: Record<string, unknown> = {};
     for (const key of Object.keys(fields) as Array<keyof T>) {
-      output[String(key)] = fields[key].serialize(value[key]);
+      const field = fields[key];
+      const fieldValue = value[key];
+      if (field.optional && fieldValue === undefined) {
+        continue;
+      }
+      output[String(key)] = field.serialize(fieldValue);
     }
 
     return output as ProtocolJson<T>;
@@ -170,6 +182,14 @@ function objectSchema<T extends object>(fields: FieldSpecs<T>): InternalProtocol
     },
     parseAt,
     serialize,
+  };
+}
+
+function optional<T>(field: FieldSpec<T>): FieldSpec<T | undefined> {
+  return {
+    optional: true,
+    parse: (input, path) => field.parse(input, path),
+    serialize: (value) => (value === undefined ? undefined : field.serialize(value)),
   };
 }
 
@@ -717,6 +737,8 @@ export const assetSnapshotSchema = objectSchema<AssetSnapshot>({
   assetType: uint256,
   strikePrice: uint256,
   resolutionPrice: uint256,
+  totalVolume: optional(uint256),
+  totalMargin: optional(uint256),
   isResolved: boolean,
   ledger: address,
 });
@@ -732,6 +754,7 @@ export const healthResponseSchema = objectSchema<HealthResponse>({
 export const balanceResponseSchema = objectSchema<BalanceResponse>({
   account: address,
   ts: jsonUint64,
+  txId: optional(uint256),
   balance: uint256,
   pending: uint256,
 });
@@ -741,6 +764,8 @@ export const positionResponseSchema = objectSchema<PositionResponse>({
   assetId: uint256,
   epoch: uint32,
   ts: jsonUint64,
+  txId: optional(uint256),
+  bookSeqId: optional(uint64),
   size: uint256,
   margin: uint256,
   balance: uint256,
@@ -942,7 +967,15 @@ export const getExchangeConfigRequestSchema = objectSchema<GetExchangeConfigRequ
   chainId: uint256,
 });
 
-export function parseWebSocketMessage(input: unknown): WebSocketMessage {
+export function parseWebSocketMessage(
+  input: unknown,
+  options: { includeResolutionAttempts: true },
+): ExchangeWebSocketMessage;
+export function parseWebSocketMessage(input: unknown): WebSocketMessage;
+export function parseWebSocketMessage(
+  input: unknown,
+  options?: { includeResolutionAttempts: true },
+): ExchangeWebSocketMessage {
   const record = parseObject(input, "$");
   const type = parseString(getRequiredField(record, "type", "$"), "$.type");
 
@@ -953,6 +986,11 @@ export function parseWebSocketMessage(input: unknown): WebSocketMessage {
     type === "error"
   ) {
     return parseWebSocketControlMessage(record, type);
+  }
+
+  if (type === "resolution_attempt" && options?.includeResolutionAttempts === true) {
+    const data = parseResolutionAttemptEvent(getRequiredField(record, "data", "$"), "$.data");
+    return { type, assetId: data.assetId, epoch: data.epoch, data };
   }
 
   if (type === "order" || type === "trade" || type === "cancel" || type === "resolution") {
@@ -1162,6 +1200,7 @@ function parseTradeEvent(input: unknown, path: string): TradeEvent {
   const record = parseObject(input, path);
 
   return {
+    ...(Object.hasOwn(record, "id") ? { id: uint256.parse(record.id, `${path}.id`) } : {}),
     orderId: parseBytes32(getRequiredField(record, "orderId", path), `${path}.orderId`),
     assetId: parseUnsignedInteger(
       getRequiredField(record, "assetId", path),
@@ -1224,6 +1263,7 @@ function parseResolutionEvent(input: unknown, path: string): ResolutionEvent {
   const record = parseObject(input, path);
 
   return {
+    ...(Object.hasOwn(record, "id") ? { id: uint256.parse(record.id, `${path}.id`) } : {}),
     orderId: parseBytes32(getRequiredField(record, "orderId", path), `${path}.orderId`),
     assetId: parseUnsignedInteger(
       getRequiredField(record, "assetId", path),
@@ -1245,6 +1285,21 @@ function parseResolutionEvent(input: unknown, path: string): ResolutionEvent {
       `${path}.arrivalTime`,
       UINT64_MAX,
     ),
+  };
+}
+
+function parseResolutionAttemptEvent(input: unknown, path: string): ResolutionAttemptEvent {
+  const record = parseObject(input, path);
+  const price = getRequiredField(record, "price", path);
+
+  return {
+    orderId: bytes32.parse(getRequiredField(record, "orderId", path), `${path}.orderId`),
+    assetId: uint256.parse(getRequiredField(record, "assetId", path), `${path}.assetId`),
+    epoch: uint32.parse(getRequiredField(record, "epoch", path), `${path}.epoch`),
+    price: price === null ? null : uint64.parse(price, `${path}.price`),
+    arrivalTime: uint64.parse(getRequiredField(record, "arrivalTime", path), `${path}.arrivalTime`),
+    strategy: uint256.parse(getRequiredField(record, "strategy", path), `${path}.strategy`),
+    sources: uint256.parse(getRequiredField(record, "sources", path), `${path}.sources`),
   };
 }
 
