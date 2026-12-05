@@ -293,6 +293,7 @@ request options are supported by `ExchangeClient` action methods.
 - `getResolutionPrice(input)`
 - `getLastResolutionPrice(inputOrAssetId)`
 - `getBalance(inputOrAccount)`
+- `getOrderStatus(inputOrHash)`
 - `getOrderBook(input)`
 - `getBookOrders(input)`
 - `getTopOfBook(input)`
@@ -314,6 +315,7 @@ request options are supported by `ExchangeClient` action methods.
 | `getResolutionPrice(input)`              | `GET /resolve/:assetId/:epoch`            | `assetId`: market asset id. `epoch`: market epoch.                                |
 | `getLastResolutionPrice(inputOrAssetId)` | `GET /resolve/last/epoch/:assetId`        | `assetId`: market asset id. Accepts `{ assetId }` or the asset id directly.       |
 | `getBalance(inputOrAccount)`             | `GET /balance/:account`                   | `account`: account address. Accepts `{ account }` or the address directly.        |
+| `getOrderStatus(inputOrHash)`            | `GET /orders/status/:hash`                | `hash`: submitted operation hash. Accepts `{ hash }` or the hash directly.        |
 | `getOrderBook(input)`                    | `GET /book/:assetId/:epoch`               | `assetId`: market asset id. `epoch`: market epoch.                                |
 | `getBookOrders(input)`                   | `GET /book/:assetId/:epoch/:account`      | `assetId`: market asset id. `epoch`: market epoch. `account`: account address.    |
 | `getTopOfBook(input)`                    | `GET /book/market/top/:assetId/:epoch`    | `assetId`: market asset id. `epoch`: market epoch.                                |
@@ -359,6 +361,48 @@ request options are supported by `ExchangeClient` action methods.
 - `getLastResolutionPrice(inputOrAssetId)` fetches the latest resolution price
   for an asset from `/resolve/last/epoch/:assetId`. Like other single-field
   read calls, it accepts either `{ assetId }` or the asset ID directly.
+
+### Querying order status
+
+Use the submitted operation's `request.orderHash` to query a placement,
+cancellation, or cancel-replace. For a cancellation, this is the cancellation
+request hash. For a cancel-replace, it is the combined request hash. The lookup
+accepts a 32-byte `0x`-prefixed hash and normalizes it to lowercase.
+
+```ts
+const submission = await exchange.cancelReplaceOrder(input);
+const { data } = await exchange.info.getOrderStatus(submission.request.orderHash);
+
+console.log(data.processingStatus, data.outcome);
+console.log(data.targetOrder?.status, data.replacementOrder?.status);
+```
+
+You can also call `info.getOrderStatus({ hash })` and pass timeout or abort options
+as the second argument. The response contains `order` for a placement,
+`targetOrder` for a cancellation, `targetOrder` and `replacementOrder` for a
+cancel-replace, or `targetOrders` for a completed cancel-all. Nested fields can be
+omitted when unavailable. Reported sizes are `bigint` in base units, with `null`
+for unavailable quantities. A reported zero becomes `0n`.
+
+`processingStatus` is `pending`, `completed`, or `unknown`. A completed operation
+can include a rejection. Its `outcome` stays fixed after completion, while nested
+order states can change with later fills and cancellations. Optional `reason`
+fields describe rejection, uncertainty, or order closure. HTTP failures throw
+`HttpResponseError`, including a `503` when status lookup is unavailable.
+
+Query promptly after an uncertain submission. Completed operation results and
+terminal order states are retained for 30 seconds. Active orders remain
+recoverable after receipt expiry and across relayer restarts. An `unknown` result
+leaves execution uncertain. After a longer outage, reconcile open orders,
+positions, and balances before resubmitting. Further retention and recovery
+details are in [API_DOCS.md](API_DOCS.md#get-ordersstatushash).
+
+Run the sample with the submitted operation hash. It reads `API_URL` from the
+environment and defaults to `http://localhost:3000`.
+
+```sh
+pnpm sample:order-status <request-hash>
+```
 
 ## ExchangeClient
 

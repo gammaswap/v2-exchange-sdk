@@ -129,6 +129,7 @@
     "sample:settlement-price": "tsx scripts/sample/getSettlementPrice.ts",
     "sample:asset-id": "tsx scripts/sample/assetIdUtils.ts",
     "sample:balance": "tsx scripts/sample/getBalance.ts",
+    "sample:order-status": "tsx scripts/sample/getOrderStatus.ts",
     "sample:book": "tsx scripts/sample/getBook.ts",
     "sample:book-orders": "tsx scripts/sample/getBookOrders.ts",
     "sample:book-top": "tsx scripts/sample/getBookTop.ts",
