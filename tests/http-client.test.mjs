@@ -1286,3 +1286,235 @@ test("InfoClient supports order status timeouts and caller cancellation", async 
   controller.abort("cancelled by caller");
   await assert.rejects(() => pending, HttpAbortError);
 });
+
+function orderStatusSnapshot(overrides = {}) {
+  return {
+    hash: ORDER_HASH,
+    status: "cancelled",
+    originalSize: "10000000",
+    filledSize: "3000000",
+    remainingSize: "0",
+    cancelledSize: "7000000",
+    ...overrides,
+  };
+}
+
+test("InfoClient preserves completed cancellation and cancel-replace outcomes and order states", async () => {
+  const replacementHash = `0x${"44".repeat(32)}`;
+  const scenarios = [
+    {
+      kind: "placement",
+      outcome: "rejected",
+      reason: "REQUEST_EXPIRED",
+      order: orderStatusSnapshot({ status: "rejected" }),
+    },
+    { kind: "placement", outcome: "accepted", order: orderStatusSnapshot() },
+    { kind: "cancellation", outcome: "cancelled", targetOrder: orderStatusSnapshot() },
+    {
+      kind: "cancellation",
+      outcome: "cancel-failed",
+      targetOrder: orderStatusSnapshot({
+        status: "filled",
+        filledSize: "10000000",
+        cancelledSize: "0",
+      }),
+    },
+    {
+      kind: "cancel-replace",
+      outcome: "replaced",
+      targetOrder: orderStatusSnapshot(),
+      replacementOrder: orderStatusSnapshot({
+        hash: replacementHash,
+        status: "open",
+        filledSize: "0",
+        remainingSize: "10000000",
+        cancelledSize: "0",
+      }),
+    },
+    {
+      kind: "cancel-replace",
+      outcome: "cancelled-replacement-rejected",
+      targetOrder: orderStatusSnapshot(),
+      replacementOrder: orderStatusSnapshot({
+        hash: replacementHash,
+        status: "rejected",
+        originalSize: null,
+        filledSize: null,
+        remainingSize: null,
+        cancelledSize: null,
+        reason: "REQUEST_EXPIRED",
+      }),
+    },
+    {
+      kind: "cancel-replace",
+      outcome: "cancel-replace-failed",
+      targetOrder: orderStatusSnapshot({
+        status: "open",
+        filledSize: "0",
+        remainingSize: "10000000",
+        cancelledSize: "0",
+      }),
+    },
+  ];
+  for (const scenario of scenarios) {
+    const json = { hash: ORDER_HASH, processingStatus: "completed", ...scenario };
+    const mock = createFetchMock(() => ({ data: json }));
+    const client = createInfoClient({ apiUrl: "http://localhost:3000", fetch: mock.fetch });
+    const result = await client.getOrderStatus(ORDER_HASH);
+    assert.equal(result.status, 200);
+    assert.equal(result.data.processingStatus, "completed");
+    assert.equal(result.data.kind, scenario.kind);
+    assert.equal(result.data.outcome, scenario.outcome);
+    assert.equal(result.data.reason, scenario.reason);
+    for (const field of ["order", "targetOrder", "replacementOrder"]) {
+      if (!Object.hasOwn(scenario, field)) {
+        assert.equal(Object.hasOwn(result.data, field), false);
+        continue;
+      }
+      const expected = { ...scenario[field] };
+      for (const size of ["originalSize", "filledSize", "remainingSize", "cancelledSize"]) {
+        expected[size] = expected[size] === null ? null : BigInt(expected[size]);
+      }
+      assert.deepEqual(result.data[field], expected);
+    }
+  }
+});
+
+test("InfoClient parses empty and populated cancel-all target arrays", async () => {
+  const target = orderStatusSnapshot({
+    originalSize: "9007199254740993",
+    filledSize: "0",
+    cancelledSize: "9007199254740993",
+  });
+  for (const targetOrders of [
+    [],
+    [target, orderStatusSnapshot({ hash: `0x${"55".repeat(32)}` })],
+  ]) {
+    const mock = createFetchMock(() => ({
+      data: {
+        hash: ORDER_HASH,
+        kind: "cancellation",
+        processingStatus: "completed",
+        outcome: "cancelled",
+        targetOrders,
+      },
+    }));
+    const client = createInfoClient({ apiUrl: "http://localhost:3000", fetch: mock.fetch });
+    const { data } = await client.getOrderStatus(ORDER_HASH);
+    assert.equal(Object.hasOwn(data, "targetOrder"), false);
+    assert.equal(data.targetOrders.length, targetOrders.length);
+    if (targetOrders.length > 0) {
+      assert.deepEqual(data.targetOrders[0], {
+        hash: target.hash,
+        status: "cancelled",
+        originalSize: 9007199254740993n,
+        filledSize: 0n,
+        remainingSize: 0n,
+        cancelledSize: 9007199254740993n,
+      });
+      assert.equal(data.targetOrders[1].hash, targetOrders[1].hash);
+      assert.equal(data.targetOrders[1].filledSize, 3000000n);
+    }
+  }
+});
+
+test("InfoClient returns pending and unknown operation receipts without inventing order state", async () => {
+  for (const kind of ["placement", "cancellation", "cancel-replace", null]) {
+    for (const processingStatus of ["pending", "unknown"]) {
+      const data = { hash: ORDER_HASH, kind, processingStatus, outcome: null };
+      const mock = createFetchMock(() => ({ data }));
+      const client = createInfoClient({ apiUrl: "http://localhost:3000", fetch: mock.fetch });
+      assert.deepEqual(await client.getOrderStatus(ORDER_HASH), { status: 200, data });
+    }
+  }
+});
+
+test("InfoClient rejects malformed nested order status responses with precise error paths", async () => {
+  for (const [fields, path] of [
+    [{ targetOrder: orderStatusSnapshot({ filledSize: 1 }) }, "$.targetOrder.filledSize"],
+    [{ replacementOrder: orderStatusSnapshot({ hash: "0x12" }) }, "$.replacementOrder.hash"],
+    [
+      { targetOrders: [orderStatusSnapshot(), orderStatusSnapshot({ cancelledSize: "-1" })] },
+      "$.targetOrders.1.cancelledSize",
+    ],
+  ]) {
+    const mock = createFetchMock(() => ({
+      data: {
+        hash: ORDER_HASH,
+        kind: "cancellation",
+        processingStatus: "completed",
+        outcome: "cancelled",
+        ...fields,
+      },
+    }));
+    const client = createInfoClient({ apiUrl: "http://localhost:3000", fetch: mock.fetch });
+    await assert.rejects(
+      () => client.getOrderStatus(ORDER_HASH),
+      (error) => {
+        assert.ok(error instanceof ProtocolValidationError);
+        assert.equal(error.issues[0].path, path);
+        return true;
+      },
+    );
+  }
+});
+
+test("ExchangeClient submission results provide the lookup hash for each order operation", async () => {
+  for (const operation of ["placement", "cancellation", "cancel-replace", "cancel-all"]) {
+    let submitted;
+    const mock = createFetchMock((call) => {
+      if (call.init.method === "POST") {
+        submitted = call.body;
+        return { data: { accepted: true } };
+      }
+      assert.equal(new URL(call.url).pathname, `/orders/status/${submitted.orderHash}`);
+      return {
+        data: {
+          hash: submitted.orderHash,
+          kind: operation === "cancel-all" ? "cancellation" : operation,
+          processingStatus: "pending",
+          outcome: null,
+        },
+      };
+    });
+    const client = createExchangeClient({
+      apiUrl: "http://localhost:3000",
+      wallet: WALLET,
+      chainId: "31337",
+      contracts: exchangeConfig().contracts,
+      fetch: mock.fetch,
+    });
+    let submission;
+    switch (operation) {
+      case "placement":
+        submission = await client.placeOrder(baseOrderInput());
+        break;
+      case "cancellation":
+        submission = await client.cancelOrder(baseCancelInput());
+        break;
+      case "cancel-replace":
+        submission = await client.cancelReplaceOrder(baseCancelReplaceInput());
+        break;
+      case "cancel-all":
+        submission = await client.cancelAll(baseCancelInput());
+        break;
+    }
+    if (operation === "cancellation") {
+      assert.notEqual(submission.request.orderHash, submission.request.cancel.orderHash);
+    }
+    if (operation === "cancel-replace") {
+      assert.notEqual(
+        submission.request.orderHash,
+        submission.request.cancelReplace.cancelOrderHash,
+      );
+      assert.notEqual(submission.request.orderHash, submission.request.replacementOrderHash);
+    }
+    if (operation === "cancel-all") {
+      assert.equal(submission.request.cancel.orderHash, ZeroHash);
+      assert.notEqual(submission.request.orderHash, ZeroHash);
+    }
+    const { data } = await client.info.getOrderStatus(submission.request.orderHash);
+    assert.equal(data.hash, submission.request.orderHash);
+    assert.equal(mock.calls.length, 2);
+  }
+});
