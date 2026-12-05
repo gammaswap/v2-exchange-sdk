@@ -32,6 +32,7 @@ import type {
   GetAssetRequest,
   GetAssetAtEpochRequest,
   GetBalanceRequest,
+  GetOrderStatusRequest,
   GetBookOrdersRequest,
   GetExchangeConfigRequest,
   GetLastResolutionPriceRequest,
@@ -43,6 +44,8 @@ import type {
   AssetSnapshot,
   AgentApprovalResponse,
   BalanceResponse,
+  OrderStatusOrder,
+  OrderStatusResponse,
   BookOrdersResponse,
   ClaimableResponse,
   HealthResponse,
@@ -190,6 +193,27 @@ function optional<T>(field: FieldSpec<T>): FieldSpec<T | undefined> {
     optional: true,
     parse: (input, path) => field.parse(input, path),
     serialize: (value) => (value === undefined ? undefined : field.serialize(value)),
+  };
+}
+
+function nullable<T>(field: FieldSpec<T>): FieldSpec<T | null> {
+  return {
+    parse: (input, path) => (input === null ? null : field.parse(input, path)),
+    serialize: (value) => (value === null ? null : field.serialize(value)),
+  };
+}
+
+function oneOf<const T extends string>(...values: T[]): FieldSpec<T> {
+  return {
+    parse(input, path) {
+      const value = parseString(input, path);
+      const match = values.find((candidate) => candidate === value);
+      if (match === undefined) {
+        throw createProtocolValidationError("invalid_value", path, `expected ${values.join(", ")}`);
+      }
+      return match;
+    },
+    serialize: (value) => value,
   };
 }
 
@@ -751,6 +775,66 @@ export const healthResponseSchema = objectSchema<HealthResponse>({
   status: exactString("ok") as FieldSpec<"ok">,
 });
 
+const orderStatusHash: FieldSpec<string> = {
+  parse: (input, path) => bytes32.parse(input, path).toLowerCase(),
+  serialize: (value) => value.toLowerCase(),
+};
+
+const orderStatusReason: FieldSpec<string> = {
+  parse: parseString,
+  serialize: (value) => value,
+};
+
+const orderStatusSize = nullable(uint256);
+
+const orderStatusOrderSchema = objectSchema<OrderStatusOrder>({
+  hash: orderStatusHash,
+  status: oneOf(
+    "open",
+    "partially-filled",
+    "filled",
+    "cancelled",
+    "expired",
+    "rejected",
+    "unknown",
+  ),
+  originalSize: orderStatusSize,
+  filledSize: orderStatusSize,
+  remainingSize: orderStatusSize,
+  cancelledSize: orderStatusSize,
+  reason: optional(orderStatusReason),
+});
+
+const orderStatusOrder = nested(orderStatusOrderSchema);
+
+const orderStatusOrders: FieldSpec<OrderStatusOrder[]> = {
+  parse: (input, path) =>
+    parseArray(input, path, (value, itemPath) => orderStatusOrder.parse(value, itemPath)),
+  serialize: (orders) => orders.map((order) => orderStatusOrderSchema.serialize(order)),
+};
+
+export const orderStatusResponseSchema = objectSchema<OrderStatusResponse>({
+  hash: orderStatusHash,
+  kind: nullable(oneOf("placement", "cancellation", "cancel-replace")),
+  processingStatus: oneOf("pending", "completed", "unknown"),
+  outcome: nullable(
+    oneOf(
+      "accepted",
+      "rejected",
+      "cancelled",
+      "cancel-failed",
+      "replaced",
+      "cancelled-replacement-rejected",
+      "cancel-replace-failed",
+    ),
+  ),
+  reason: optional(orderStatusReason),
+  order: optional(orderStatusOrder),
+  targetOrder: optional(orderStatusOrder),
+  replacementOrder: optional(orderStatusOrder),
+  targetOrders: optional(orderStatusOrders),
+});
+
 export const balanceResponseSchema = objectSchema<BalanceResponse>({
   account: address,
   ts: jsonUint64,
@@ -869,6 +953,10 @@ export function parseHealthResponse(input: unknown): HealthResponse {
   return healthResponseSchema.parse(input);
 }
 
+export function parseOrderStatusResponse(input: unknown): OrderStatusResponse {
+  return orderStatusResponseSchema.parse(input);
+}
+
 export function parseBalanceResponse(input: unknown): BalanceResponse {
   return balanceResponseSchema.parse(input);
 }
@@ -916,6 +1004,10 @@ export const getResolutionPriceRequestSchema = objectSchema<GetResolutionPriceRe
 
 export const getLastResolutionPriceRequestSchema = objectSchema<GetLastResolutionPriceRequest>({
   assetId: uint256,
+});
+
+export const getOrderStatusRequestSchema = objectSchema<GetOrderStatusRequest>({
+  hash: orderStatusHash,
 });
 
 export const getBalanceRequestSchema = objectSchema<GetBalanceRequest>({
