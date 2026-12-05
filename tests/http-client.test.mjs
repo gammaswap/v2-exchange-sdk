@@ -1193,3 +1193,96 @@ test("clients reject empty apiUrl", () => {
     ProtocolValidationError,
   );
 });
+
+test("InfoClient looks up order status using either input form and parses nested quantities", async () => {
+  const hash = `0x${"AB".repeat(32)}`;
+  const mock = createFetchMock(() => ({
+    data: {
+      hash: hash.toLowerCase(),
+      kind: "placement",
+      processingStatus: "completed",
+      outcome: "accepted",
+      order: {
+        hash: ORDER_HASH,
+        status: "partially-filled",
+        originalSize: "9007199254740993",
+        filledSize: "1",
+        remainingSize: null,
+        cancelledSize: "0",
+      },
+    },
+  }));
+  const client = createInfoClient({ apiUrl: "http://localhost:3000/api", fetch: mock.fetch });
+  for (const input of [hash, { hash }]) {
+    const result = await client.getOrderStatus(input);
+    assert.equal(result.status, 200);
+    assert.equal(result.data.order.originalSize, 9007199254740993n);
+    assert.equal(result.data.order.remainingSize, null);
+    assert.equal(result.data.order.cancelledSize, 0n);
+  }
+  assert.equal(mock.calls.length, 2);
+  for (const call of mock.calls) {
+    assert.equal(new URL(call.url).pathname, `/api/orders/status/${hash.toLowerCase()}`);
+    assert.equal(call.init.method, "GET");
+    assert.equal(call.body, undefined);
+  }
+});
+
+test("InfoClient validates order status requests before fetch and validates successful responses", async () => {
+  const mock = createFetchMock(() => ({ data: {} }));
+  const client = createInfoClient({ apiUrl: "http://localhost:3000", fetch: mock.fetch });
+  for (const input of [
+    "0x12",
+    "ab".repeat(32),
+    `0x${"zz".repeat(32)}`,
+    {},
+    { hash: ORDER_HASH, extra: true },
+  ]) {
+    await assert.rejects(() => client.getOrderStatus(input), ProtocolValidationError);
+  }
+  assert.equal(mock.calls.length, 0);
+  await assert.rejects(() => client.getOrderStatus(ORDER_HASH), ProtocolValidationError);
+  assert.equal(mock.calls.length, 1);
+});
+
+test("InfoClient returns unknown order status and preserves HTTP failures", async () => {
+  const data = {
+    hash: ORDER_HASH,
+    kind: null,
+    processingStatus: "unknown",
+    outcome: null,
+    reason: "PROCESSING_TIMEOUT",
+  };
+  const mock = createFetchMock(() => ({ data }));
+  const client = createInfoClient({ apiUrl: "http://localhost:3000", fetch: mock.fetch });
+  assert.deepEqual(await client.getOrderStatus(ORDER_HASH), { status: 200, data });
+  for (const status of [400, 503]) {
+    const errorData = { error: status === 400 ? "INVALID_ORDER_HASH" : "ORDER_STATUS_UNAVAILABLE" };
+    const failed = createFetchMock(() => ({ status, data: errorData }));
+    const failedClient = createInfoClient({ apiUrl: "http://localhost:3000", fetch: failed.fetch });
+    await assert.rejects(
+      () => failedClient.getOrderStatus(ORDER_HASH),
+      (error) => {
+        assert.ok(error instanceof HttpResponseError);
+        assert.equal(error.status, status);
+        assert.deepEqual(error.data, errorData);
+        return true;
+      },
+    );
+  }
+});
+
+test("InfoClient supports order status timeouts and caller cancellation", async () => {
+  const client = createInfoClient({
+    apiUrl: "http://localhost:3000",
+    fetch: async (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal.addEventListener("abort", () => reject(init.signal.reason));
+      }),
+  });
+  await assert.rejects(() => client.getOrderStatus(ORDER_HASH, { timeoutMs: 5 }), HttpTimeoutError);
+  const controller = new AbortController();
+  const pending = client.getOrderStatus(ORDER_HASH, { signal: controller.signal });
+  controller.abort("cancelled by caller");
+  await assert.rejects(() => pending, HttpAbortError);
+});
