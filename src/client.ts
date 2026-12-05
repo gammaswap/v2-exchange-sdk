@@ -55,6 +55,7 @@ import {
   parseAssetSnapshot,
   parseAgentApprovalResponse,
   parseBalanceResponse,
+  parseOrderStatusResponse,
   parseBookOrdersResponse,
   parseClaimableResponse,
   parseHealthResponse,
@@ -65,6 +66,7 @@ import {
   parseSettlementPriceResponse,
   parseTopOfBookResponse,
   getBalanceRequestSchema,
+  getOrderStatusRequestSchema,
   getBookOrdersRequestSchema,
   getExchangeConfigRequestSchema,
   getLastResolutionPriceRequestSchema,
@@ -91,6 +93,8 @@ import type {
   GetAssetRequest,
   GetAssetAtEpochRequest,
   GetBalanceRequest,
+  GetOrderStatusRequest,
+  HexString,
   GetBookOrdersRequest,
   GetExchangeConfigRequest,
   GetLastResolutionPriceRequest,
@@ -105,6 +109,7 @@ import type {
   AssetSnapshot,
   AgentApprovalResponse,
   BalanceResponse,
+  OrderStatusResponse,
   BookOrdersResponse,
   ClaimableResponse,
   HealthResponse,
@@ -282,6 +287,17 @@ export class InfoClient {
     );
     const response = await this.get(`/balance/${encodePathSegment(request.account)}`, options);
     return { ...response, data: parseBalanceResponse(response.data) };
+  }
+
+  async getOrderStatus(
+    input: ProtocolInput<GetOrderStatusRequest> | HexString,
+    options?: HttpRequestOptions,
+  ): Promise<HttpResult<OrderStatusResponse>> {
+    const request = getOrderStatusRequestSchema.parse(
+      typeof input === "string" ? { hash: input } : input,
+    );
+    const response = await this.get(`/orders/status/${encodePathSegment(request.hash)}`, options);
+    return { ...response, data: parseOrderStatusResponse(response.data) };
   }
 
   async getOrderBook(
@@ -493,13 +509,15 @@ export class ExchangeClient {
     input: ExactInput<PlaceAgentOrderInput, TInput>,
     options?: HttpRequestOptions,
   ): Promise<ExchangeActionResult<JsonSignedOrderMessage>> {
+    const price = parsePriceInput(input.price);
+    const size = parseSizeInput(input.size);
     const approvalNonce = parseAgentActionApprovalNonce(
       input.approvalNonce ?? (await this.info.getAgentApprovalNonce(input.sender, options)),
     );
     const order = buildOrder({
       ...input,
-      price: parsePriceInput(input.price),
-      size: parseSizeInput(input.size),
+      price,
+      size,
       timeInForce: input.timeInForce ?? TimeInForce.GTC,
       nonce: input.nonce ?? this.nonceManager.next(),
       signer: this.wallet.address,
@@ -612,14 +630,16 @@ export class ExchangeClient {
   ): Promise<ExchangeActionResult<JsonSignedCancelReplaceMessage>> {
     assertNonZeroCancelReplaceHash(input.cancelOrderHash);
 
+    const price = parsePriceInput(input.price);
+    const size = parseSizeInput(input.size);
     const approvalNonce = parseAgentActionApprovalNonce(
       input.approvalNonce ?? (await this.info.getAgentApprovalNonce(input.sender, options)),
     );
     return this.signAndPostCancelReplace(
       {
         ...input,
-        price: parsePriceInput(input.price),
-        size: parseSizeInput(input.size),
+        price,
+        size,
         timeInForce: input.timeInForce ?? TimeInForce.GTC,
         replacementNonce: input.replacementNonce ?? this.nonceManager.next(),
         nonce: input.nonce ?? this.nonceManager.next(),

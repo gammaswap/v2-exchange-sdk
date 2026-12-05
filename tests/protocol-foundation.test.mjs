@@ -444,6 +444,43 @@ test("signed message builders validate wrappers and serialize decimal JSON", () 
   }
 });
 
+test("order builders reject fractional sizes while historical signed orders still round-trip", () => {
+  const fractionalOrder = { ...orderJson, size: "1250000" };
+  const wrapper = { chainId: "31337", orderHash: ORDER_HASH, signature: SIGNATURE };
+  const signedOrder = { ...wrapper, order: fractionalOrder };
+  const signedReplacement = {
+    ...wrapper,
+    cancelReplace: cancelReplaceJson,
+    replacement: fractionalOrder,
+    replacementOrderHash: REPLACEMENT_ORDER_HASH,
+    replacementSignature: SIGNATURE,
+  };
+
+  for (const [build, path] of [
+    [() => builders.buildOrder(withoutTyp(fractionalOrder)), "$.size"],
+    [() => builders.buildSignedOrderMessageJson(signedOrder), "$.order.size"],
+    [() => builders.buildSignedCancelReplaceMessageJson(signedReplacement), "$.replacement.size"],
+  ]) {
+    assert.throws(build, (error) => {
+      assert.ok(error instanceof ProtocolValidationError);
+      assert.equal(error.issues[0]?.code, "invalid_value");
+      assert.equal(error.issues[0]?.path, path);
+      return true;
+    });
+  }
+
+  assert.deepEqual(
+    schemas.toJsonSignedOrderMessage(schemas.parseSignedOrderMessage(signedOrder)),
+    signedOrder,
+  );
+  assert.deepEqual(
+    schemas.toJsonSignedCancelReplaceMessage(
+      schemas.parseSignedCancelReplaceMessage(signedReplacement),
+    ),
+    signedReplacement,
+  );
+});
+
 test("canonical JSON serialization is deterministic", () => {
   const order = schemas.parseEip712Order(orderJson);
 
@@ -555,4 +592,147 @@ test("unsigned request schemas parse examples from the request surface", () => {
   assert.deepEqual(schemas.getExchangeConfigRequestSchema.parse({ chainId: "31337" }), {
     chainId: 31337n,
   });
+});
+
+test("order status request hashes are validated and normalized", () => {
+  const hash = `0x${"AB".repeat(32)}`;
+  const request = schemas.getOrderStatusRequestSchema.parse({ hash });
+  assert.deepEqual(request, { hash: hash.toLowerCase() });
+  assert.deepEqual(schemas.getOrderStatusRequestSchema.serialize(request), request);
+  for (const input of [
+    {},
+    { hash: null },
+    { hash: "ab".repeat(32) },
+    { hash: "0x12" },
+    { hash: `0x${"zz".repeat(32)}` },
+    { hash, extra: true },
+  ]) {
+    assert.throws(() => schemas.getOrderStatusRequestSchema.parse(input), ProtocolValidationError);
+  }
+});
+
+const statusResponse = {
+  hash: ORDER_HASH,
+  kind: "placement",
+  processingStatus: "completed",
+  outcome: "accepted",
+};
+const statusOrder = {
+  hash: REPLACEMENT_ORDER_HASH,
+  status: "partially-filled",
+  originalSize: (2n ** 256n - 1n).toString(),
+  filledSize: "9007199254740993",
+  remainingSize: null,
+  cancelledSize: "0",
+  reason: "STP",
+};
+
+test("order status responses round trip nested orders, arrays, nulls, and exact quantities", () => {
+  for (const nested of [
+    { order: statusOrder },
+    { targetOrder: statusOrder },
+    { targetOrder: statusOrder, replacementOrder: { ...statusOrder, status: "rejected" } },
+    { targetOrders: [statusOrder, { ...statusOrder, filledSize: null }] },
+    { targetOrders: [] },
+  ]) {
+    const json = { ...statusResponse, ...nested };
+    const parsed = schemas.parseOrderStatusResponse(json);
+    assert.deepEqual(schemas.orderStatusResponseSchema.serialize(parsed), json);
+    const order = parsed.order ?? parsed.targetOrder ?? parsed.targetOrders[0];
+    if (order) {
+      assert.equal(order.originalSize, 2n ** 256n - 1n);
+      assert.equal(order.filledSize, 9007199254740993n);
+      assert.equal(order.remainingSize, null);
+      assert.equal(order.cancelledSize, 0n);
+    }
+  }
+  const unknown = {
+    ...statusResponse,
+    kind: null,
+    outcome: null,
+    processingStatus: "unknown",
+    reason: "PROCESSING_TIMEOUT",
+  };
+  assert.deepEqual(schemas.parseOrderStatusResponse(unknown), unknown);
+  assert.equal(Object.hasOwn(schemas.parseOrderStatusResponse(statusResponse), "order"), false);
+  const mixedHash = `0x${"AB".repeat(32)}`;
+  const parsed = schemas.parseOrderStatusResponse({
+    ...statusResponse,
+    hash: mixedHash,
+    order: { ...statusOrder, hash: mixedHash },
+  });
+  assert.equal(parsed.hash, mixedHash.toLowerCase());
+  assert.equal(parsed.order.hash, mixedHash.toLowerCase());
+});
+
+test("order status schemas accept all documented enum values", () => {
+  for (const kind of ["placement", "cancellation", "cancel-replace", null]) {
+    assert.equal(schemas.parseOrderStatusResponse({ ...statusResponse, kind }).kind, kind);
+  }
+  for (const processingStatus of ["pending", "completed", "unknown"]) {
+    assert.equal(
+      schemas.parseOrderStatusResponse({ ...statusResponse, processingStatus }).processingStatus,
+      processingStatus,
+    );
+  }
+  for (const outcome of [
+    "accepted",
+    "rejected",
+    "cancelled",
+    "cancel-failed",
+    "replaced",
+    "cancelled-replacement-rejected",
+    "cancel-replace-failed",
+    null,
+  ]) {
+    assert.equal(schemas.parseOrderStatusResponse({ ...statusResponse, outcome }).outcome, outcome);
+  }
+  for (const status of [
+    "open",
+    "partially-filled",
+    "filled",
+    "cancelled",
+    "expired",
+    "rejected",
+    "unknown",
+  ]) {
+    assert.equal(
+      schemas.parseOrderStatusResponse({ ...statusResponse, order: { ...statusOrder, status } })
+        .order.status,
+      status,
+    );
+  }
+});
+
+test("order status schemas reject malformed fields with their nested paths", () => {
+  const invalid = (response, path) =>
+    assert.throws(
+      () => schemas.parseOrderStatusResponse(response),
+      (error) => error instanceof ProtocolValidationError && error.issues[0]?.path === path,
+    );
+  for (const key of ["hash", "kind", "processingStatus", "outcome"]) {
+    const response = { ...statusResponse };
+    delete response[key];
+    invalid(response, `$.${key}`);
+    invalid({ ...statusResponse, [key]: "invalid" }, `$.${key}`);
+  }
+  invalid({ ...statusResponse, extra: true }, "$.extra");
+  invalid({ ...statusResponse, reason: null }, "$.reason");
+  invalid({ ...statusResponse, targetOrders: {} }, "$.targetOrders");
+  for (const key of ["order", "targetOrder", "replacementOrder"]) {
+    invalid({ ...statusResponse, [key]: null }, `$.${key}`);
+  }
+  for (const key of ["originalSize", "filledSize", "remainingSize", "cancelledSize"]) {
+    for (const value of [1, "-1", "01", "1.5", (2n ** 256n).toString(), undefined]) {
+      invalid(
+        { ...statusResponse, targetOrders: [statusOrder, { ...statusOrder, [key]: value }] },
+        `$.targetOrders.1.${key}`,
+      );
+    }
+    const order = { ...statusOrder };
+    delete order[key];
+    invalid({ ...statusResponse, order }, `$.order.${key}`);
+  }
+  invalid({ ...statusResponse, order: { ...statusOrder, hash: "0x12" } }, "$.order.hash");
+  invalid({ ...statusResponse, order: { ...statusOrder, status: "invalid" } }, "$.order.status");
 });

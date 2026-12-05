@@ -27,10 +27,12 @@ import type {
   Eip712Withdrawal,
   ExchangeChainConfig,
   ExchangeContracts,
+  ExchangeWebSocketMessage,
   GetAgentApprovalRequest,
   GetAssetRequest,
   GetAssetAtEpochRequest,
   GetBalanceRequest,
+  GetOrderStatusRequest,
   GetBookOrdersRequest,
   GetExchangeConfigRequest,
   GetLastResolutionPriceRequest,
@@ -42,6 +44,8 @@ import type {
   AssetSnapshot,
   AgentApprovalResponse,
   BalanceResponse,
+  OrderStatusOrder,
+  OrderStatusResponse,
   BookOrdersResponse,
   ClaimableResponse,
   HealthResponse,
@@ -60,6 +64,7 @@ import type {
   OracleWebSocketMessage,
   OrderEvent,
   ProtocolJson,
+  ResolutionAttemptEvent,
   ResolutionEvent,
   SignedApproveAgentMessage,
   SignedCancelMessage,
@@ -89,12 +94,13 @@ interface InternalProtocolSchema<T extends object> extends ProtocolSchema<T> {
 }
 
 interface FieldSpec<T> {
+  optional?: true;
   parse(input: unknown, path: string): T;
   serialize(value: T): unknown;
 }
 
 type FieldSpecs<T extends object> = {
-  [K in keyof T]: FieldSpec<T[K]>;
+  [K in keyof T]-?: FieldSpec<T[K]>;
 };
 
 export type Eip712Action =
@@ -145,11 +151,15 @@ function objectSchema<T extends object>(fields: FieldSpecs<T>): InternalProtocol
     const result = {} as T;
     for (const key of Object.keys(fields) as Array<keyof T>) {
       const fieldPath = `${path}.${String(key)}`;
+      const field = fields[key];
       if (!Object.hasOwn(record, String(key))) {
+        if (field.optional) {
+          continue;
+        }
         throw createProtocolValidationError("missing_field", fieldPath, "field is required");
       }
 
-      result[key] = fields[key].parse(record[String(key)], fieldPath);
+      result[key] = field.parse(record[String(key)], fieldPath);
     }
 
     return result;
@@ -158,7 +168,12 @@ function objectSchema<T extends object>(fields: FieldSpecs<T>): InternalProtocol
   const serialize = (value: T): ProtocolJson<T> => {
     const output: Record<string, unknown> = {};
     for (const key of Object.keys(fields) as Array<keyof T>) {
-      output[String(key)] = fields[key].serialize(value[key]);
+      const field = fields[key];
+      const fieldValue = value[key];
+      if (field.optional && fieldValue === undefined) {
+        continue;
+      }
+      output[String(key)] = field.serialize(fieldValue);
     }
 
     return output as ProtocolJson<T>;
@@ -170,6 +185,35 @@ function objectSchema<T extends object>(fields: FieldSpecs<T>): InternalProtocol
     },
     parseAt,
     serialize,
+  };
+}
+
+function optional<T>(field: FieldSpec<T>): FieldSpec<T | undefined> {
+  return {
+    optional: true,
+    parse: (input, path) => field.parse(input, path),
+    serialize: (value) => (value === undefined ? undefined : field.serialize(value)),
+  };
+}
+
+function nullable<T>(field: FieldSpec<T>): FieldSpec<T | null> {
+  return {
+    parse: (input, path) => (input === null ? null : field.parse(input, path)),
+    serialize: (value) => (value === null ? null : field.serialize(value)),
+  };
+}
+
+function oneOf<const T extends string>(...values: T[]): FieldSpec<T> {
+  return {
+    parse(input, path) {
+      const value = parseString(input, path);
+      const match = values.find((candidate) => candidate === value);
+      if (match === undefined) {
+        throw createProtocolValidationError("invalid_value", path, `expected ${values.join(", ")}`);
+      }
+      return match;
+    },
+    serialize: (value) => value,
   };
 }
 
@@ -717,6 +761,8 @@ export const assetSnapshotSchema = objectSchema<AssetSnapshot>({
   assetType: uint256,
   strikePrice: uint256,
   resolutionPrice: uint256,
+  totalVolume: optional(uint256),
+  totalMargin: optional(uint256),
   isResolved: boolean,
   ledger: address,
 });
@@ -729,9 +775,70 @@ export const healthResponseSchema = objectSchema<HealthResponse>({
   status: exactString("ok") as FieldSpec<"ok">,
 });
 
+const orderStatusHash: FieldSpec<string> = {
+  parse: (input, path) => bytes32.parse(input, path).toLowerCase(),
+  serialize: (value) => value.toLowerCase(),
+};
+
+const orderStatusReason: FieldSpec<string> = {
+  parse: parseString,
+  serialize: (value) => value,
+};
+
+const orderStatusSize = nullable(uint256);
+
+const orderStatusOrderSchema = objectSchema<OrderStatusOrder>({
+  hash: orderStatusHash,
+  status: oneOf(
+    "open",
+    "partially-filled",
+    "filled",
+    "cancelled",
+    "expired",
+    "rejected",
+    "unknown",
+  ),
+  originalSize: orderStatusSize,
+  filledSize: orderStatusSize,
+  remainingSize: orderStatusSize,
+  cancelledSize: orderStatusSize,
+  reason: optional(orderStatusReason),
+});
+
+const orderStatusOrder = nested(orderStatusOrderSchema);
+
+const orderStatusOrders: FieldSpec<OrderStatusOrder[]> = {
+  parse: (input, path) =>
+    parseArray(input, path, (value, itemPath) => orderStatusOrder.parse(value, itemPath)),
+  serialize: (orders) => orders.map((order) => orderStatusOrderSchema.serialize(order)),
+};
+
+export const orderStatusResponseSchema = objectSchema<OrderStatusResponse>({
+  hash: orderStatusHash,
+  kind: nullable(oneOf("placement", "cancellation", "cancel-replace")),
+  processingStatus: oneOf("pending", "completed", "unknown"),
+  outcome: nullable(
+    oneOf(
+      "accepted",
+      "rejected",
+      "cancelled",
+      "cancel-failed",
+      "replaced",
+      "cancelled-replacement-rejected",
+      "cancel-replace-failed",
+    ),
+  ),
+  reason: optional(orderStatusReason),
+  order: optional(orderStatusOrder),
+  targetOrder: optional(orderStatusOrder),
+  replacementOrder: optional(orderStatusOrder),
+  targetOrders: optional(orderStatusOrders),
+});
+
 export const balanceResponseSchema = objectSchema<BalanceResponse>({
   account: address,
   ts: jsonUint64,
+  txId: optional(uint256),
   balance: uint256,
   pending: uint256,
 });
@@ -741,6 +848,8 @@ export const positionResponseSchema = objectSchema<PositionResponse>({
   assetId: uint256,
   epoch: uint32,
   ts: jsonUint64,
+  txId: optional(uint256),
+  bookSeqId: optional(uint64),
   size: uint256,
   margin: uint256,
   balance: uint256,
@@ -844,6 +953,10 @@ export function parseHealthResponse(input: unknown): HealthResponse {
   return healthResponseSchema.parse(input);
 }
 
+export function parseOrderStatusResponse(input: unknown): OrderStatusResponse {
+  return orderStatusResponseSchema.parse(input);
+}
+
 export function parseBalanceResponse(input: unknown): BalanceResponse {
   return balanceResponseSchema.parse(input);
 }
@@ -891,6 +1004,10 @@ export const getResolutionPriceRequestSchema = objectSchema<GetResolutionPriceRe
 
 export const getLastResolutionPriceRequestSchema = objectSchema<GetLastResolutionPriceRequest>({
   assetId: uint256,
+});
+
+export const getOrderStatusRequestSchema = objectSchema<GetOrderStatusRequest>({
+  hash: orderStatusHash,
 });
 
 export const getBalanceRequestSchema = objectSchema<GetBalanceRequest>({
@@ -942,7 +1059,15 @@ export const getExchangeConfigRequestSchema = objectSchema<GetExchangeConfigRequ
   chainId: uint256,
 });
 
-export function parseWebSocketMessage(input: unknown): WebSocketMessage {
+export function parseWebSocketMessage(
+  input: unknown,
+  options: { includeResolutionAttempts: true },
+): ExchangeWebSocketMessage;
+export function parseWebSocketMessage(input: unknown): WebSocketMessage;
+export function parseWebSocketMessage(
+  input: unknown,
+  options?: { includeResolutionAttempts: true },
+): ExchangeWebSocketMessage {
   const record = parseObject(input, "$");
   const type = parseString(getRequiredField(record, "type", "$"), "$.type");
 
@@ -953,6 +1078,11 @@ export function parseWebSocketMessage(input: unknown): WebSocketMessage {
     type === "error"
   ) {
     return parseWebSocketControlMessage(record, type);
+  }
+
+  if (type === "resolution_attempt" && options?.includeResolutionAttempts === true) {
+    const data = parseResolutionAttemptEvent(getRequiredField(record, "data", "$"), "$.data");
+    return { type, assetId: data.assetId, epoch: data.epoch, data };
   }
 
   if (type === "order" || type === "trade" || type === "cancel" || type === "resolution") {
@@ -1162,6 +1292,7 @@ function parseTradeEvent(input: unknown, path: string): TradeEvent {
   const record = parseObject(input, path);
 
   return {
+    ...(Object.hasOwn(record, "id") ? { id: uint256.parse(record.id, `${path}.id`) } : {}),
     orderId: parseBytes32(getRequiredField(record, "orderId", path), `${path}.orderId`),
     assetId: parseUnsignedInteger(
       getRequiredField(record, "assetId", path),
@@ -1224,6 +1355,7 @@ function parseResolutionEvent(input: unknown, path: string): ResolutionEvent {
   const record = parseObject(input, path);
 
   return {
+    ...(Object.hasOwn(record, "id") ? { id: uint256.parse(record.id, `${path}.id`) } : {}),
     orderId: parseBytes32(getRequiredField(record, "orderId", path), `${path}.orderId`),
     assetId: parseUnsignedInteger(
       getRequiredField(record, "assetId", path),
@@ -1245,6 +1377,21 @@ function parseResolutionEvent(input: unknown, path: string): ResolutionEvent {
       `${path}.arrivalTime`,
       UINT64_MAX,
     ),
+  };
+}
+
+function parseResolutionAttemptEvent(input: unknown, path: string): ResolutionAttemptEvent {
+  const record = parseObject(input, path);
+  const price = getRequiredField(record, "price", path);
+
+  return {
+    orderId: bytes32.parse(getRequiredField(record, "orderId", path), `${path}.orderId`),
+    assetId: uint256.parse(getRequiredField(record, "assetId", path), `${path}.assetId`),
+    epoch: uint32.parse(getRequiredField(record, "epoch", path), `${path}.epoch`),
+    price: price === null ? null : uint64.parse(price, `${path}.price`),
+    arrivalTime: uint64.parse(getRequiredField(record, "arrivalTime", path), `${path}.arrivalTime`),
+    strategy: uint256.parse(getRequiredField(record, "strategy", path), `${path}.strategy`),
+    sources: uint256.parse(getRequiredField(record, "sources", path), `${path}.sources`),
   };
 }
 

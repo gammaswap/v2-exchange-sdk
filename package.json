@@ -1,6 +1,6 @@
 {
   "name": "@gammaswap/v2-exchange-sdk",
-  "version": "0.2.3",
+  "version": "0.3.3",
   "description": "TypeScript SDK for the GammaSwap v2 exchange.",
   "license": "MIT",
   "type": "module",
@@ -96,6 +96,7 @@
     "format:check": "prettier --check .",
     "validate:package": "pnpm build && node scripts/validate-package.mjs",
     "test:accounts": "tsx scripts/test/checkAccounts.ts",
+    "test:accounts:contract": "tsx scripts/test/checkContractAccounts.ts",
     "clean": "rm -rf dist",
     "api:asset": "tsx scripts/api/getAsset.ts",
     "api:balance": "tsx scripts/api/getBalance.ts",
@@ -128,6 +129,7 @@
     "sample:settlement-price": "tsx scripts/sample/getSettlementPrice.ts",
     "sample:asset-id": "tsx scripts/sample/assetIdUtils.ts",
     "sample:balance": "tsx scripts/sample/getBalance.ts",
+    "sample:order-status": "tsx scripts/sample/getOrderStatus.ts",
     "sample:book": "tsx scripts/sample/getBook.ts",
     "sample:book-orders": "tsx scripts/sample/getBookOrders.ts",
     "sample:book-top": "tsx scripts/sample/getBookTop.ts",
@@ -156,8 +158,7 @@
     "url": "git+ssh://git@github.com/gammaswap/v2-exchange-sdk.git"
   },
   "publishConfig": {
-    "access": "public",
-    "registry": "https://registry.npmjs.org/"
+    "registry": "https://npm.pkg.github.com/@gammaswap"
   },
   "bugs": {
     "url": "https://github.com/gammaswap/v2-exchange-sdk/issues"

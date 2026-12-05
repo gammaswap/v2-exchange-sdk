@@ -18,7 +18,13 @@ import {
   hashCancelReplaceOrderJS,
   hashFillOrderJS,
 } from "@gammaswap/v2-exchange-sdk/hashing";
-import { parseEip712CancelReplace, parseEip712Order } from "@gammaswap/v2-exchange-sdk/schemas";
+import {
+  assetSnapshotSchema,
+  balanceResponseSchema,
+  parseEip712CancelReplace,
+  parseEip712Order,
+  positionResponseSchema,
+} from "@gammaswap/v2-exchange-sdk/schemas";
 import { validateSignatureJS } from "@gammaswap/v2-exchange-sdk/signing";
 
 const WALLET = new Wallet(`0x${"11".repeat(32)}`);
@@ -283,7 +289,7 @@ test("InfoClient implements the GET routes used by src/test examples", async () 
   });
 
   await client.getHealth();
-  await client.getAsset("1");
+  const currentAsset = await client.getAsset("1");
   const historicalAsset = await client.getAssetAtEpoch({ assetId: "2", epoch: "3" });
   await client.getResolutionPrice({ assetId: "2", epoch: "3" });
   await client.getLastResolutionPrice("2");
@@ -291,7 +297,7 @@ test("InfoClient implements the GET routes used by src/test examples", async () 
   await client.getOrderBook({ assetId: "2", epoch: "3" });
   await client.getBookOrders({ assetId: "2", epoch: "3", account: MASTER });
   await client.getTopOfBook({ assetId: "2", epoch: "3" });
-  await client.getPosition({ account: MASTER, assetId: "2", epoch: "3" });
+  const position = await client.getPosition({ account: MASTER, assetId: "2", epoch: "3" });
   await client.getClaimable({ account: MASTER, assetId: "2", epoch: "3" });
   await client.getMarkPrice("2");
   await client.getSettlementPrice({ assetId: "2", epoch: "3" });
@@ -301,8 +307,23 @@ test("InfoClient implements the GET routes used by src/test examples", async () 
   assert.deepEqual(config.data, exchangeConfig());
   assert.equal(historicalAsset.data.epoch, 3n);
   assert.equal(historicalAsset.data.resolutionPrice, 0n);
+  for (const { data } of [currentAsset, historicalAsset]) {
+    assert.equal(Object.hasOwn(data, "totalVolume"), false);
+    assert.equal(Object.hasOwn(data, "totalMargin"), false);
+    assert.equal(Object.hasOwn(assetSnapshotSchema.serialize(data), "totalVolume"), false);
+    assert.equal(Object.hasOwn(assetSnapshotSchema.serialize(data), "totalMargin"), false);
+  }
+  assert.equal(Object.hasOwn(position.data, "bookSeqId"), false);
+  assert.equal(Object.hasOwn(positionResponseSchema.serialize(position.data), "bookSeqId"), false);
   assert.equal(balance.data.balance, 1000000n);
   assert.equal(balance.data.ts, 1700000000n);
+  for (const [data, schema] of [
+    [balance.data, balanceResponseSchema],
+    [position.data, positionResponseSchema],
+  ]) {
+    assert.equal(Object.hasOwn(data, "txId"), false);
+    assert.equal(Object.hasOwn(schema.serialize(data), "txId"), false);
+  }
 
   assert.deepEqual(
     mock.calls.map((call) => call.url),
@@ -325,6 +346,83 @@ test("InfoClient implements the GET routes used by src/test examples", async () 
     ],
   );
   assert.ok(mock.calls.every((call) => call.init.method === "GET"));
+});
+
+test("InfoClient preserves balance and position transaction IDs exactly", async () => {
+  const balancePath = `/api/balance/${MASTER}`;
+  const positionPath = `/api/position/${MASTER}/2/3`;
+  for (const txId of ["0", "9007199254740993", (2n ** 256n - 1n).toString()]) {
+    const mock = createFetchMock((call) => ({
+      data: { ...infoResponse(new URL(call.url).pathname), txId },
+    }));
+    const client = createInfoClient({ apiUrl: "http://localhost:3000/api", fetch: mock.fetch });
+    const balance = await client.getBalance(MASTER);
+    const position = await client.getPosition({ account: MASTER, assetId: "2", epoch: "3" });
+
+    for (const [data, schema, path] of [
+      [balance.data, balanceResponseSchema, balancePath],
+      [position.data, positionResponseSchema, positionPath],
+    ]) {
+      assert.equal(data.txId, BigInt(txId));
+      assert.deepEqual(schema.serialize(data), { ...infoResponse(path), ts: "1700000000", txId });
+    }
+  }
+});
+
+test("InfoClient rejects malformed transaction IDs in balance and position responses", async () => {
+  for (const txId of [1, null, "-1", "01", "1.5", "invalid", (2n ** 256n).toString()]) {
+    const mock = createFetchMock((call) => ({
+      data: { ...infoResponse(new URL(call.url).pathname), txId },
+    }));
+    const client = createInfoClient({ apiUrl: "http://localhost:3000/api", fetch: mock.fetch });
+    for (const read of [
+      () => client.getBalance(MASTER),
+      () => client.getPosition({ account: MASTER, assetId: "2", epoch: "3" }),
+    ]) {
+      await assert.rejects(read, (error) => {
+        assert.ok(error instanceof ProtocolValidationError);
+        assert.equal(error.issues[0]?.path, "$.txId");
+        return true;
+      });
+    }
+  }
+});
+
+test("InfoClient preserves asset totals and the position book sequence as exact integers", async () => {
+  const current = assetSnapshot({ totalVolume: "9007199254740993", totalMargin: "0" });
+  const historical = assetSnapshot({
+    assetId: "2",
+    epoch: "3",
+    totalVolume: "0",
+    totalMargin: "9007199254740995",
+  });
+  const positionPath = `/api/position/${MASTER}/2/3`;
+  const position = { ...infoResponse(positionPath), bookSeqId: "9007199254740997" };
+  const mock = createFetchMock((call) => {
+    const pathname = new URL(call.url).pathname;
+    if (pathname === "/api/asset/1") return { data: current };
+    if (pathname === "/api/asset/2/3") return { data: historical };
+    assert.equal(pathname, positionPath);
+    return { data: position };
+  });
+  const client = createInfoClient({ apiUrl: "http://localhost:3000/api", fetch: mock.fetch });
+
+  const currentAsset = await client.getAsset("1");
+  const historicalAsset = await client.getAssetAtEpoch({ assetId: "2", epoch: "3" });
+  const accountPosition = await client.getPosition({ account: MASTER, assetId: "2", epoch: "3" });
+
+  assert.equal(currentAsset.data.totalVolume, 9007199254740993n);
+  assert.equal(currentAsset.data.totalMargin, 0n);
+  assert.equal(historicalAsset.data.totalVolume, 0n);
+  assert.equal(historicalAsset.data.totalMargin, 9007199254740995n);
+  assert.equal(accountPosition.data.bookSeqId, 9007199254740997n);
+  assert.deepEqual(assetSnapshotSchema.serialize(currentAsset.data), current);
+  assert.deepEqual(assetSnapshotSchema.serialize(historicalAsset.data), historical);
+  assert.deepEqual(positionResponseSchema.serialize(accountPosition.data), {
+    ...position,
+    ts: "1700000000",
+  });
+  assert.equal(positionResponseSchema.parse({ ...position, bookSeqId: "0" }).bookSeqId, 0n);
 });
 
 test("ExchangeClient signs and posts regular order, cancel, claim, withdrawal, approve, and revoke actions", async () => {
@@ -663,6 +761,18 @@ test("InfoClient validates every informational response shape", async () => {
       path: "$.expiration",
     },
     {
+      name: "current asset total volume",
+      call: (client) => client.getAsset("1"),
+      data: assetSnapshot({ totalVolume: 1 }),
+      path: "$.totalVolume",
+    },
+    {
+      name: "historical asset total margin",
+      call: (client) => client.getAssetAtEpoch({ assetId: "1", epoch: "2" }),
+      data: assetSnapshot({ totalMargin: null }),
+      path: "$.totalMargin",
+    },
+    {
       name: "resolution price",
       call: (client) => client.getResolutionPrice({ assetId: "1", epoch: "2" }),
       data: { assetId: "1", epoch: "2", id: "3", ts: "4", price: "invalid", isNull: false },
@@ -725,6 +835,12 @@ test("InfoClient validates every informational response shape", async () => {
         pSide: false,
       },
       path: "$.size",
+    },
+    {
+      name: "position book sequence",
+      call: (client) => client.getPosition({ account: MASTER, assetId: "2", epoch: "3" }),
+      data: { ...infoResponse(`/api/position/${MASTER}/2/3`), bookSeqId: "18446744073709551616" },
+      path: "$.bookSeqId",
     },
     {
       name: "claimable",
@@ -896,6 +1012,33 @@ test("ExchangeClient rejects invalid signed action fields before posting", async
   assert.equal(mock.calls.length, 0);
 });
 
+test("ExchangeClient rejects fractional sizes on all order and replacement paths before HTTP", async () => {
+  const mock = createFetchMock(() => ({ data: { accepted: true } }));
+  const client = createExchangeClient({
+    apiUrl: "http://localhost:3000",
+    wallet: WALLET,
+    chainId: "31337",
+    fetch: mock.fetch,
+  });
+  const order = baseOrderInput({ size: "1.25" });
+  const replacement = baseCancelReplaceInput({ size: "1.25" });
+
+  for (const submit of [
+    () => client.placeOrder(order),
+    () => client.placeAgentOrder({ ...order, sender: MASTER }),
+    () => client.cancelReplaceOrder(replacement),
+    () => client.cancelReplaceAgentOrder({ ...replacement, sender: MASTER }),
+  ]) {
+    await assert.rejects(submit, (error) => {
+      assert.ok(error instanceof ProtocolValidationError);
+      assert.equal(error.issues[0]?.code, "invalid_value");
+      assert.equal(error.issues[0]?.path, "$.size");
+      return true;
+    });
+  }
+  assert.equal(mock.calls.length, 0);
+});
+
 test("ExchangeClient rejects agent action approvalNonce values at or below the minimum before posting", async () => {
   const mock = createFetchMock(() => ({ data: { accepted: true } }));
   const client = createExchangeClient({
@@ -1049,4 +1192,329 @@ test("clients reject empty apiUrl", () => {
     () => createInfoClient({ apiUrl: "", fetch: async () => response() }),
     ProtocolValidationError,
   );
+});
+
+test("InfoClient looks up order status using either input form and parses nested quantities", async () => {
+  const hash = `0x${"AB".repeat(32)}`;
+  const mock = createFetchMock(() => ({
+    data: {
+      hash: hash.toLowerCase(),
+      kind: "placement",
+      processingStatus: "completed",
+      outcome: "accepted",
+      order: {
+        hash: ORDER_HASH,
+        status: "partially-filled",
+        originalSize: "9007199254740993",
+        filledSize: "1",
+        remainingSize: null,
+        cancelledSize: "0",
+      },
+    },
+  }));
+  const client = createInfoClient({ apiUrl: "http://localhost:3000/api", fetch: mock.fetch });
+  for (const input of [hash, { hash }]) {
+    const result = await client.getOrderStatus(input);
+    assert.equal(result.status, 200);
+    assert.equal(result.data.order.originalSize, 9007199254740993n);
+    assert.equal(result.data.order.remainingSize, null);
+    assert.equal(result.data.order.cancelledSize, 0n);
+  }
+  assert.equal(mock.calls.length, 2);
+  for (const call of mock.calls) {
+    assert.equal(new URL(call.url).pathname, `/api/orders/status/${hash.toLowerCase()}`);
+    assert.equal(call.init.method, "GET");
+    assert.equal(call.body, undefined);
+  }
+});
+
+test("InfoClient validates order status requests before fetch and validates successful responses", async () => {
+  const mock = createFetchMock(() => ({ data: {} }));
+  const client = createInfoClient({ apiUrl: "http://localhost:3000", fetch: mock.fetch });
+  for (const input of [
+    "0x12",
+    "ab".repeat(32),
+    `0x${"zz".repeat(32)}`,
+    {},
+    { hash: ORDER_HASH, extra: true },
+  ]) {
+    await assert.rejects(() => client.getOrderStatus(input), ProtocolValidationError);
+  }
+  assert.equal(mock.calls.length, 0);
+  await assert.rejects(() => client.getOrderStatus(ORDER_HASH), ProtocolValidationError);
+  assert.equal(mock.calls.length, 1);
+});
+
+test("InfoClient returns unknown order status and preserves HTTP failures", async () => {
+  const data = {
+    hash: ORDER_HASH,
+    kind: null,
+    processingStatus: "unknown",
+    outcome: null,
+    reason: "PROCESSING_TIMEOUT",
+  };
+  const mock = createFetchMock(() => ({ data }));
+  const client = createInfoClient({ apiUrl: "http://localhost:3000", fetch: mock.fetch });
+  assert.deepEqual(await client.getOrderStatus(ORDER_HASH), { status: 200, data });
+  for (const status of [400, 503]) {
+    const errorData = { error: status === 400 ? "INVALID_ORDER_HASH" : "ORDER_STATUS_UNAVAILABLE" };
+    const failed = createFetchMock(() => ({ status, data: errorData }));
+    const failedClient = createInfoClient({ apiUrl: "http://localhost:3000", fetch: failed.fetch });
+    await assert.rejects(
+      () => failedClient.getOrderStatus(ORDER_HASH),
+      (error) => {
+        assert.ok(error instanceof HttpResponseError);
+        assert.equal(error.status, status);
+        assert.deepEqual(error.data, errorData);
+        return true;
+      },
+    );
+  }
+});
+
+test("InfoClient supports order status timeouts and caller cancellation", async () => {
+  const client = createInfoClient({
+    apiUrl: "http://localhost:3000",
+    fetch: async (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal.addEventListener("abort", () => reject(init.signal.reason));
+      }),
+  });
+  await assert.rejects(() => client.getOrderStatus(ORDER_HASH, { timeoutMs: 5 }), HttpTimeoutError);
+  const controller = new AbortController();
+  const pending = client.getOrderStatus(ORDER_HASH, { signal: controller.signal });
+  controller.abort("cancelled by caller");
+  await assert.rejects(() => pending, HttpAbortError);
+});
+
+function orderStatusSnapshot(overrides = {}) {
+  return {
+    hash: ORDER_HASH,
+    status: "cancelled",
+    originalSize: "10000000",
+    filledSize: "3000000",
+    remainingSize: "0",
+    cancelledSize: "7000000",
+    ...overrides,
+  };
+}
+
+test("InfoClient preserves completed cancellation and cancel-replace outcomes and order states", async () => {
+  const replacementHash = `0x${"44".repeat(32)}`;
+  const scenarios = [
+    {
+      kind: "placement",
+      outcome: "rejected",
+      reason: "REQUEST_EXPIRED",
+      order: orderStatusSnapshot({ status: "rejected" }),
+    },
+    { kind: "placement", outcome: "accepted", order: orderStatusSnapshot() },
+    { kind: "cancellation", outcome: "cancelled", targetOrder: orderStatusSnapshot() },
+    {
+      kind: "cancellation",
+      outcome: "cancel-failed",
+      targetOrder: orderStatusSnapshot({
+        status: "filled",
+        filledSize: "10000000",
+        cancelledSize: "0",
+      }),
+    },
+    {
+      kind: "cancel-replace",
+      outcome: "replaced",
+      targetOrder: orderStatusSnapshot(),
+      replacementOrder: orderStatusSnapshot({
+        hash: replacementHash,
+        status: "open",
+        filledSize: "0",
+        remainingSize: "10000000",
+        cancelledSize: "0",
+      }),
+    },
+    {
+      kind: "cancel-replace",
+      outcome: "cancelled-replacement-rejected",
+      targetOrder: orderStatusSnapshot(),
+      replacementOrder: orderStatusSnapshot({
+        hash: replacementHash,
+        status: "rejected",
+        originalSize: null,
+        filledSize: null,
+        remainingSize: null,
+        cancelledSize: null,
+        reason: "REQUEST_EXPIRED",
+      }),
+    },
+    {
+      kind: "cancel-replace",
+      outcome: "cancel-replace-failed",
+      targetOrder: orderStatusSnapshot({
+        status: "open",
+        filledSize: "0",
+        remainingSize: "10000000",
+        cancelledSize: "0",
+      }),
+    },
+  ];
+  for (const scenario of scenarios) {
+    const json = { hash: ORDER_HASH, processingStatus: "completed", ...scenario };
+    const mock = createFetchMock(() => ({ data: json }));
+    const client = createInfoClient({ apiUrl: "http://localhost:3000", fetch: mock.fetch });
+    const result = await client.getOrderStatus(ORDER_HASH);
+    assert.equal(result.status, 200);
+    assert.equal(result.data.processingStatus, "completed");
+    assert.equal(result.data.kind, scenario.kind);
+    assert.equal(result.data.outcome, scenario.outcome);
+    assert.equal(result.data.reason, scenario.reason);
+    for (const field of ["order", "targetOrder", "replacementOrder"]) {
+      if (!Object.hasOwn(scenario, field)) {
+        assert.equal(Object.hasOwn(result.data, field), false);
+        continue;
+      }
+      const expected = { ...scenario[field] };
+      for (const size of ["originalSize", "filledSize", "remainingSize", "cancelledSize"]) {
+        expected[size] = expected[size] === null ? null : BigInt(expected[size]);
+      }
+      assert.deepEqual(result.data[field], expected);
+    }
+  }
+});
+
+test("InfoClient parses empty and populated cancel-all target arrays", async () => {
+  const target = orderStatusSnapshot({
+    originalSize: "9007199254740993",
+    filledSize: "0",
+    cancelledSize: "9007199254740993",
+  });
+  for (const targetOrders of [
+    [],
+    [target, orderStatusSnapshot({ hash: `0x${"55".repeat(32)}` })],
+  ]) {
+    const mock = createFetchMock(() => ({
+      data: {
+        hash: ORDER_HASH,
+        kind: "cancellation",
+        processingStatus: "completed",
+        outcome: "cancelled",
+        targetOrders,
+      },
+    }));
+    const client = createInfoClient({ apiUrl: "http://localhost:3000", fetch: mock.fetch });
+    const { data } = await client.getOrderStatus(ORDER_HASH);
+    assert.equal(Object.hasOwn(data, "targetOrder"), false);
+    assert.equal(data.targetOrders.length, targetOrders.length);
+    if (targetOrders.length > 0) {
+      assert.deepEqual(data.targetOrders[0], {
+        hash: target.hash,
+        status: "cancelled",
+        originalSize: 9007199254740993n,
+        filledSize: 0n,
+        remainingSize: 0n,
+        cancelledSize: 9007199254740993n,
+      });
+      assert.equal(data.targetOrders[1].hash, targetOrders[1].hash);
+      assert.equal(data.targetOrders[1].filledSize, 3000000n);
+    }
+  }
+});
+
+test("InfoClient returns pending and unknown operation receipts without inventing order state", async () => {
+  for (const kind of ["placement", "cancellation", "cancel-replace", null]) {
+    for (const processingStatus of ["pending", "unknown"]) {
+      const data = { hash: ORDER_HASH, kind, processingStatus, outcome: null };
+      const mock = createFetchMock(() => ({ data }));
+      const client = createInfoClient({ apiUrl: "http://localhost:3000", fetch: mock.fetch });
+      assert.deepEqual(await client.getOrderStatus(ORDER_HASH), { status: 200, data });
+    }
+  }
+});
+
+test("InfoClient rejects malformed nested order status responses with precise error paths", async () => {
+  for (const [fields, path] of [
+    [{ targetOrder: orderStatusSnapshot({ filledSize: 1 }) }, "$.targetOrder.filledSize"],
+    [{ replacementOrder: orderStatusSnapshot({ hash: "0x12" }) }, "$.replacementOrder.hash"],
+    [
+      { targetOrders: [orderStatusSnapshot(), orderStatusSnapshot({ cancelledSize: "-1" })] },
+      "$.targetOrders.1.cancelledSize",
+    ],
+  ]) {
+    const mock = createFetchMock(() => ({
+      data: {
+        hash: ORDER_HASH,
+        kind: "cancellation",
+        processingStatus: "completed",
+        outcome: "cancelled",
+        ...fields,
+      },
+    }));
+    const client = createInfoClient({ apiUrl: "http://localhost:3000", fetch: mock.fetch });
+    await assert.rejects(
+      () => client.getOrderStatus(ORDER_HASH),
+      (error) => {
+        assert.ok(error instanceof ProtocolValidationError);
+        assert.equal(error.issues[0].path, path);
+        return true;
+      },
+    );
+  }
+});
+
+test("ExchangeClient submission results provide the lookup hash for each order operation", async () => {
+  for (const operation of ["placement", "cancellation", "cancel-replace", "cancel-all"]) {
+    let submitted;
+    const mock = createFetchMock((call) => {
+      if (call.init.method === "POST") {
+        submitted = call.body;
+        return { data: { accepted: true } };
+      }
+      assert.equal(new URL(call.url).pathname, `/orders/status/${submitted.orderHash}`);
+      return {
+        data: {
+          hash: submitted.orderHash,
+          kind: operation === "cancel-all" ? "cancellation" : operation,
+          processingStatus: "pending",
+          outcome: null,
+        },
+      };
+    });
+    const client = createExchangeClient({
+      apiUrl: "http://localhost:3000",
+      wallet: WALLET,
+      chainId: "31337",
+      contracts: exchangeConfig().contracts,
+      fetch: mock.fetch,
+    });
+    let submission;
+    switch (operation) {
+      case "placement":
+        submission = await client.placeOrder(baseOrderInput());
+        break;
+      case "cancellation":
+        submission = await client.cancelOrder(baseCancelInput());
+        break;
+      case "cancel-replace":
+        submission = await client.cancelReplaceOrder(baseCancelReplaceInput());
+        break;
+      case "cancel-all":
+        submission = await client.cancelAll(baseCancelInput());
+        break;
+    }
+    if (operation === "cancellation") {
+      assert.notEqual(submission.request.orderHash, submission.request.cancel.orderHash);
+    }
+    if (operation === "cancel-replace") {
+      assert.notEqual(
+        submission.request.orderHash,
+        submission.request.cancelReplace.cancelOrderHash,
+      );
+      assert.notEqual(submission.request.orderHash, submission.request.replacementOrderHash);
+    }
+    if (operation === "cancel-all") {
+      assert.equal(submission.request.cancel.orderHash, ZeroHash);
+      assert.notEqual(submission.request.orderHash, ZeroHash);
+    }
+    const { data } = await client.info.getOrderStatus(submission.request.orderHash);
+    assert.equal(data.hash, submission.request.orderHash);
+    assert.equal(mock.calls.length, 2);
+  }
 });

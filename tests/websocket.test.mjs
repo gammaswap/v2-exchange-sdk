@@ -5,6 +5,10 @@ import {
   ExchangeWebSocketClient,
 } from "@gammaswap/v2-exchange-sdk/websocket";
 import { ExchangeSdkError, ProtocolValidationError } from "@gammaswap/v2-exchange-sdk/errors";
+import {
+  parseWebSocketMarketUpdate,
+  parseWebSocketMessage,
+} from "@gammaswap/v2-exchange-sdk/schemas";
 
 const ASSET_ID = "261336857817713630688382311349658711122006440411137";
 const OTHER_ASSET_ID = "261336857817713630688382311349658711122006440411138";
@@ -189,6 +193,22 @@ function resolutionMessage(overrides = {}) {
   };
 }
 
+function resolutionAttemptMessage(overrides = {}) {
+  return {
+    type: "resolution_attempt",
+    data: {
+      orderId: RESOLUTION_ORDER_ID,
+      assetId: ASSET_ID,
+      epoch: "2",
+      price: null,
+      arrivalTime: "1785142584",
+      strategy: "1",
+      sources: "23043",
+      ...overrides,
+    },
+  };
+}
+
 test("ExchangeWebSocketClient subscribes and unsubscribes with acknowledgement", async () => {
   const client = createClient();
 
@@ -217,18 +237,101 @@ test("ExchangeWebSocketClient dispatches typed market updates for subscribed ass
   });
 
   socket.serverMessage(orderMessage());
-  socket.serverMessage(tradeMessage());
+  socket.serverMessage(tradeMessage({ id: "9007199254740993" }));
   socket.serverMessage(cancelMessage());
-  socket.serverMessage(resolutionMessage());
+  socket.serverMessage(resolutionMessage({ id: "0" }));
 
   assert.equal(updates.length, 4);
   assert.equal(orders[0].seqId, 23n);
   assert.equal(orders[0].assetId, BigInt(ASSET_ID));
   assert.equal(orders[0].epoch, 0n);
   assert.equal(orders[0].data.price, 650_000n);
+  assert.equal(trades[0].seqId, 28n);
+  assert.equal(trades[0].data.id, 9007199254740993n);
   assert.equal(trades[0].data.fill, 160_000_000n);
   assert.equal(cancels[0].data.cancelId, ORDER_ID);
+  assert.equal(resolutions[0].seqId, 30n);
+  assert.equal(resolutions[0].data.id, 0n);
   assert.equal(resolutions[0].data.price, 65_282_497_628n);
+});
+
+test("ExchangeWebSocketClient delivers resolution attempts to the dedicated asset handler", async (t) => {
+  const errors = [];
+  const client = createClient({ onError: (error) => errors.push(error) });
+  t.after(() => client.close());
+  const attempts = [];
+  const updates = [];
+  const resolutions = [];
+  const { socket } = await subscribe(client, ASSET_ID, {
+    onResolutionAttempt: (update) => attempts.push(update),
+    onUpdate: (update) => updates.push(update),
+    onResolution: (update) => resolutions.push(update),
+  });
+
+  socket.serverMessage(resolutionAttemptMessage());
+  socket.serverMessage(resolutionAttemptMessage({ price: "9007199254740993" }));
+  socket.serverMessage(resolutionAttemptMessage({ assetId: OTHER_ASSET_ID }));
+  socket.serverMessage(resolutionAttemptMessage({ price: 1 }));
+  socket.serverMessage(resolutionMessage({ epoch: "2" }));
+
+  assert.deepEqual(attempts[0], {
+    type: "resolution_attempt",
+    assetId: BigInt(ASSET_ID),
+    epoch: 2n,
+    data: {
+      orderId: RESOLUTION_ORDER_ID,
+      assetId: BigInt(ASSET_ID),
+      epoch: 2n,
+      price: null,
+      arrivalTime: 1785142584n,
+      strategy: 1n,
+      sources: 23043n,
+    },
+  });
+  assert.deepEqual(
+    attempts.map((update) => update.data.price),
+    [null, 9007199254740993n],
+  );
+  assert.deepEqual(updates, resolutions);
+  assert.equal(resolutions.length, 1);
+  assert.equal(resolutions[0].seqId, 30n);
+  assert.equal(errors.length, 1);
+  assert.ok(errors[0] instanceof ProtocolValidationError);
+  assert.equal(errors[0].issues[0].path, "$.data.price");
+});
+
+test("WebSocket parsers preserve the sequenced contract and opt in to resolution attempts", () => {
+  const attempt = resolutionAttemptMessage();
+  assert.throws(() => parseWebSocketMessage(attempt), /unknown websocket message type/);
+  assert.throws(() => parseWebSocketMarketUpdate(attempt), ProtocolValidationError);
+  assert.equal(
+    parseWebSocketMessage(attempt, { includeResolutionAttempts: true }).type,
+    "resolution_attempt",
+  );
+  const { price: _price, ...dataWithoutPrice } = attempt.data;
+  assert.throws(
+    () =>
+      parseWebSocketMessage(
+        { ...attempt, data: dataWithoutPrice },
+        {
+          includeResolutionAttempts: true,
+        },
+      ),
+    /\$\.data\.price: field is required/,
+  );
+
+  for (const message of [tradeMessage(), resolutionMessage()]) {
+    assert.equal(Object.hasOwn(parseWebSocketMarketUpdate(message).data, "id"), false);
+    const { seqId: _seqId, ...messageWithoutSequence } = message;
+    assert.throws(
+      () => parseWebSocketMessage(messageWithoutSequence, { includeResolutionAttempts: true }),
+      /\$\.seqId: field is required/,
+    );
+    assert.throws(
+      () => parseWebSocketMarketUpdate({ ...message, data: { ...message.data, id: 1 } }),
+      ProtocolValidationError,
+    );
+  }
 });
 
 test("ExchangeWebSocketClient ignores market updates for untracked assets", async () => {

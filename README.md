@@ -186,11 +186,17 @@ decimal strings at JSON boundaries.
 
 Order and transfer inputs use human decimal strings:
 
-- `size` and `amount` allow up to two decimal places.
+- `size` must represent a whole order quantity from `1` to `1000000000`.
+  For example, `"5"` and `"5.00"` both encode as `"5000000"` base units.
+- `amount` allows up to two decimal places.
 - `price` allows one decimal place and is interpreted as cents. For example,
   `99.9` becomes `999000n` in protocol units.
 - Invalid precision, zero amounts, out-of-range values, invalid nonces, and
   invalid hashes throw validation errors before the SDK sends a request.
+
+Order builders take sizes in base units and require a multiple of `1000000`.
+Historical signed orders can still be parsed, serialized, and verified by their
+original hash.
 
 Integer-only helpers are exported from `@gammaswap/v2-exchange-sdk/integer-inputs`
 for canonical unsigned decimal strings and bigint values. They intentionally
@@ -287,6 +293,7 @@ request options are supported by `ExchangeClient` action methods.
 - `getResolutionPrice(input)`
 - `getLastResolutionPrice(inputOrAssetId)`
 - `getBalance(inputOrAccount)`
+- `getOrderStatus(inputOrHash)`
 - `getOrderBook(input)`
 - `getBookOrders(input)`
 - `getTopOfBook(input)`
@@ -308,6 +315,7 @@ request options are supported by `ExchangeClient` action methods.
 | `getResolutionPrice(input)`              | `GET /resolve/:assetId/:epoch`            | `assetId`: market asset id. `epoch`: market epoch.                                |
 | `getLastResolutionPrice(inputOrAssetId)` | `GET /resolve/last/epoch/:assetId`        | `assetId`: market asset id. Accepts `{ assetId }` or the asset id directly.       |
 | `getBalance(inputOrAccount)`             | `GET /balance/:account`                   | `account`: account address. Accepts `{ account }` or the address directly.        |
+| `getOrderStatus(inputOrHash)`            | `GET /orders/status/:hash`                | `hash`: submitted operation hash. Accepts `{ hash }` or the hash directly.        |
 | `getOrderBook(input)`                    | `GET /book/:assetId/:epoch`               | `assetId`: market asset id. `epoch`: market epoch.                                |
 | `getBookOrders(input)`                   | `GET /book/:assetId/:epoch/:account`      | `assetId`: market asset id. `epoch`: market epoch. `account`: account address.    |
 | `getTopOfBook(input)`                    | `GET /book/market/top/:assetId/:epoch`    | `assetId`: market asset id. `epoch`: market epoch.                                |
@@ -339,6 +347,13 @@ request options are supported by `ExchangeClient` action methods.
 - `getAssetAtEpoch({ assetId, epoch })` reads the state for the explicitly
   requested epoch, including that epoch's strike price, resolution price, and
   expiration.
+- Asset snapshots expose `totalVolume` and `totalMargin` as `bigint` when the
+  server reports them. Position snapshots expose `bookSeqId` as `bigint` when
+  present. Older servers can omit these fields.
+- Balance and position snapshots expose `txId` as `bigint` when reported by the
+  server. It identifies the ledger transaction that last updated the returned
+  state and may await on-chain submission or confirmation. Initialized state
+  reports `0n`. Older servers can omit this field.
 - `getResolutionPrice({ assetId, epoch })` fetches the resolution price for a
   specific asset and epoch from `/resolve/:assetId/:epoch`. It remains available
   for compatibility and for consumers that need the standalone resolution
@@ -346,6 +361,48 @@ request options are supported by `ExchangeClient` action methods.
 - `getLastResolutionPrice(inputOrAssetId)` fetches the latest resolution price
   for an asset from `/resolve/last/epoch/:assetId`. Like other single-field
   read calls, it accepts either `{ assetId }` or the asset ID directly.
+
+### Querying order status
+
+Use the submitted operation's `request.orderHash` to query a placement,
+cancellation, or cancel-replace. For a cancellation, this is the cancellation
+request hash. For a cancel-replace, it is the combined request hash. The lookup
+accepts a 32-byte `0x`-prefixed hash and normalizes it to lowercase.
+
+```ts
+const submission = await exchange.cancelReplaceOrder(input);
+const { data } = await exchange.info.getOrderStatus(submission.request.orderHash);
+
+console.log(data.processingStatus, data.outcome);
+console.log(data.targetOrder?.status, data.replacementOrder?.status);
+```
+
+You can also call `info.getOrderStatus({ hash })` and pass timeout or abort options
+as the second argument. The response contains `order` for a placement,
+`targetOrder` for a cancellation, `targetOrder` and `replacementOrder` for a
+cancel-replace, or `targetOrders` for a completed cancel-all. Nested fields can be
+omitted when unavailable. Reported sizes are `bigint` in base units, with `null`
+for unavailable quantities. A reported zero becomes `0n`.
+
+`processingStatus` is `pending`, `completed`, or `unknown`. A completed operation
+can include a rejection. Its `outcome` stays fixed after completion, while nested
+order states can change with later fills and cancellations. Optional `reason`
+fields describe rejection, uncertainty, or order closure. HTTP failures throw
+`HttpResponseError`, including a `503` when status lookup is unavailable.
+
+Query promptly after an uncertain submission. Completed operation results and
+terminal order states are retained for 30 seconds. Active orders remain
+recoverable after receipt expiry and across relayer restarts. An `unknown` result
+leaves execution uncertain. After a longer outage, reconcile open orders,
+positions, and balances before resubmitting. Further retention and recovery
+details are in [API_DOCS.md](API_DOCS.md#get-ordersstatushash).
+
+Run the sample with the submitted operation hash. It reads `API_URL` from the
+environment and defaults to `http://localhost:3000`.
+
+```sh
+pnpm sample:order-status <request-hash>
+```
 
 ## ExchangeClient
 
@@ -427,7 +484,7 @@ the configured wallet address as `sender`.
 | `epoch`            | Market epoch.                                                                                  |
 | `side`             | `false` for buy, `true` for sell.                                                              |
 | `price`            | Human decimal limit price string. One decimal place is allowed and interpreted as cents.       |
-| `size`             | Human decimal order size string. Up to two decimal places.                                     |
+| `size`             | Whole order quantity as a decimal string, for example `"5"`.                                   |
 | `amount`           | Human decimal withdrawal amount string. Up to two decimal places.                              |
 | `timeInForce`      | Optional time-in-force value: `GTC`, `FOK`, `IOC`, or `ALO`. Defaults to `TimeInForce.GTC`.    |
 | `nonce`            | Optional action nonce. Defaults to `nonceManager.next()`.                                      |
@@ -618,6 +675,8 @@ ws.close();
 - `maxReconnectDelayMs`: optional reconnect delay cap, defaults to `30000`.
 - `ackTimeoutMs`: optional subscribe/unsubscribe acknowledgement timeout,
   defaults to `15000`.
+- `connectTimeoutMs`: optional handshake timeout; a connect attempt that has
+  not opened by then is dropped and retried. Defaults to `15000`.
 - `onError`: optional global error callback.
 
 ### Available functions and properties:
@@ -635,12 +694,18 @@ ws.close();
 - `onTrade(update)`
 - `onCancel(update)`
 - `onResolution(update)`
+- `onResolutionAttempt(update)`
 - `onError(error)`
 - `onResyncRequired(assetId)`
 
 ### Notes:
 
 - One client can subscribe to multiple asset IDs.
+- Each subscription receives every epoch of its asset. Match `assetId` and
+  `epoch` before [reconciling updates with REST snapshots](WS_DOCS.md#client-reconciliation-rules).
+- `onUpdate` receives sequenced order, trade, cancel, and resolution updates.
+  `onResolutionAttempt` receives attempts with a candidate `data.price` of type
+  `bigint` or `null`. An attempt leaves the epoch open and carries no `seqId`.
 - Subscribing multiple handlers to the same asset ID sends one server
   subscription and fans updates out locally.
 - The unsubscribe function returned by `subscribeOrderBook()` removes only that
@@ -694,6 +759,8 @@ oracle.close();
 - `maxReconnectDelayMs`: optional reconnect delay cap, defaults to `30000`.
 - `ackTimeoutMs`: optional subscribe/unsubscribe acknowledgement timeout,
   defaults to `15000`.
+- `connectTimeoutMs`: optional handshake timeout; a connect attempt that has
+  not opened by then is dropped and retried. Defaults to `15000`.
 - `stalePriceTimeoutMs`: optional maximum time without a price update for a
   subscribed symbol, defaults to `30000`.
 - `onError`: optional global error callback.

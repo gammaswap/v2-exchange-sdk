@@ -12,12 +12,14 @@ export type ProtocolInput<T> = {
       : T[K];
 };
 
+type ProtocolJsonValue<T> = T extends bigint
+  ? DecimalString
+  : T extends object
+    ? ProtocolJson<T>
+    : T;
+
 export type ProtocolJson<T> = {
-  [K in keyof T]: T[K] extends bigint
-    ? DecimalString
-    : T[K] extends object
-      ? ProtocolJson<T[K]>
-      : T[K];
+  [K in keyof T]: ProtocolJsonValue<T[K]>;
 };
 
 export interface Auth {
@@ -427,6 +429,10 @@ export interface GetBalanceRequest {
   account: Address;
 }
 
+export interface GetOrderStatusRequest {
+  hash: HexString;
+}
+
 export interface GetOrderBookRequest {
   assetId: bigint;
   epoch: bigint;
@@ -472,6 +478,8 @@ export interface AssetSnapshot {
   assetType: bigint;
   strikePrice: bigint;
   resolutionPrice: bigint;
+  totalVolume?: bigint;
+  totalMargin?: bigint;
   isResolved: boolean;
   ledger: Address;
 }
@@ -482,9 +490,40 @@ export interface HealthResponse {
   status: "ok";
 }
 
+export interface OrderStatusOrder {
+  hash: HexString;
+  status: "open" | "partially-filled" | "filled" | "cancelled" | "expired" | "rejected" | "unknown";
+  originalSize: bigint | null;
+  filledSize: bigint | null;
+  remainingSize: bigint | null;
+  cancelledSize: bigint | null;
+  reason?: string;
+}
+
+export interface OrderStatusResponse {
+  hash: HexString;
+  kind: "placement" | "cancellation" | "cancel-replace" | null;
+  processingStatus: "pending" | "completed" | "unknown";
+  outcome:
+    | "accepted"
+    | "rejected"
+    | "cancelled"
+    | "cancel-failed"
+    | "replaced"
+    | "cancelled-replacement-rejected"
+    | "cancel-replace-failed"
+    | null;
+  reason?: string;
+  order?: OrderStatusOrder;
+  targetOrder?: OrderStatusOrder;
+  replacementOrder?: OrderStatusOrder;
+  targetOrders?: OrderStatusOrder[];
+}
+
 export interface BalanceResponse {
   account: Address;
   ts: bigint;
+  txId?: bigint;
   balance: bigint;
   pending: bigint;
 }
@@ -494,6 +533,8 @@ export interface PositionResponse {
   assetId: bigint;
   epoch: bigint;
   ts: bigint;
+  txId?: bigint;
+  bookSeqId?: bigint;
   size: bigint;
   margin: bigint;
   balance: bigint;
@@ -755,6 +796,7 @@ export interface OrderEvent {
 }
 
 export interface TradeEvent {
+  id?: bigint;
   orderId: string;
   assetId: bigint;
   epoch: bigint;
@@ -777,11 +819,22 @@ export interface CancelEvent {
 }
 
 export interface ResolutionEvent {
+  id?: bigint;
   orderId: string;
   assetId: bigint;
   epoch: bigint;
   price: bigint;
   arrivalTime: bigint;
+}
+
+export interface ResolutionAttemptEvent {
+  orderId: string;
+  assetId: bigint;
+  epoch: bigint;
+  price: bigint | null;
+  arrivalTime: bigint;
+  strategy: bigint;
+  sources: bigint;
 }
 
 export interface ClaimEvent {
@@ -853,10 +906,19 @@ export interface WebSocketResolutionUpdate {
   data: ResolutionEvent;
 }
 
+export interface WebSocketResolutionAttemptUpdate {
+  type: "resolution_attempt";
+  assetId: bigint;
+  epoch: bigint;
+  data: ResolutionAttemptEvent;
+}
+
 export type WebSocketMarketUpdate =
   WebSocketOrderUpdate | WebSocketTradeUpdate | WebSocketCancelUpdate | WebSocketResolutionUpdate;
 
 export type WebSocketMessage = WebSocketControlMessage | WebSocketMarketUpdate;
+
+export type ExchangeWebSocketMessage = WebSocketMessage | WebSocketResolutionAttemptUpdate;
 
 export interface OrderBookSubscriptionHandlers {
   onUpdate?: (update: WebSocketMarketUpdate) => void;
@@ -864,6 +926,7 @@ export interface OrderBookSubscriptionHandlers {
   onTrade?: (update: WebSocketTradeUpdate) => void;
   onCancel?: (update: WebSocketCancelUpdate) => void;
   onResolution?: (update: WebSocketResolutionUpdate) => void;
+  onResolutionAttempt?: (update: WebSocketResolutionAttemptUpdate) => void;
   onError?: (error: unknown) => void;
   onResyncRequired?: (assetId: string) => void;
 }
