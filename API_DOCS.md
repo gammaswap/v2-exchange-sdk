@@ -621,17 +621,17 @@ original order hash and the replacement order hash.
 }
 ```
 
-| Field | Meaning |
-| --- | --- |
-| `hash` | Submitted operation hash. |
-| `kind` | `placement`, `cancellation`, `cancel-replace`, or `null` when the operation cannot be identified. |
-| `processingStatus` | `pending` means a receipt exists and processing is outstanding. `completed` means there is a definitive result, including rejection. `unknown` means the exchange cannot establish a definitive processing result. |
-| `outcome` | `accepted` or `rejected` for placements; `cancelled` or `cancel-failed` for cancellations; `replaced`, `cancelled-replacement-rejected`, or `cancel-replace-failed` for cancel-replaces. `null` when no definitive outcome is known. |
-| `reason` | Optional machine-readable reason for rejection or uncertainty. |
-| `order` | Latest order state for a placement. |
-| `targetOrder` | Latest target order state for a cancellation or cancel-replace. |
-| `replacementOrder` | Latest replacement order state for a cancel-replace. |
-| `targetOrders` | A completed cancel-all's affected orders. The zero target hash is not returned as an individual order. |
+| Field              | Meaning                                                                                                                                                                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `hash`             | Submitted operation hash.                                                                                                                                                                                                            |
+| `kind`             | `placement`, `cancellation`, `cancel-replace`, or `null` when the operation cannot be identified.                                                                                                                                    |
+| `processingStatus` | `pending` means a receipt exists and processing is outstanding. `completed` means there is a definitive result, including rejection. `unknown` means the exchange cannot establish a definitive processing result.                   |
+| `outcome`          | `accepted` or `rejected` for placements; `cancelled` or `cancel-failed` for cancellations; `replaced`, `cancelled-replacement-rejected`, or `cancel-replace-failed` for cancel-replaces. `null` when no definitive outcome is known. |
+| `reason`           | Optional machine-readable reason for rejection or uncertainty.                                                                                                                                                                       |
+| `order`            | Latest order state for a placement.                                                                                                                                                                                                  |
+| `targetOrder`      | Latest target order state for a cancellation or cancel-replace.                                                                                                                                                                      |
+| `replacementOrder` | Latest replacement order state for a cancel-replace.                                                                                                                                                                                 |
+| `targetOrders`     | A completed cancel-all's affected orders. The zero target hash is not returned as an individual order.                                                                                                                               |
 
 Each nested order has a `hash`, `status`, and `originalSize`, `filledSize`,
 `remainingSize`, and `cancelledSize`. Sizes are decimal strings in base units, or
