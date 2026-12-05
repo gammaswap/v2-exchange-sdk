@@ -429,6 +429,10 @@ export interface GetBalanceRequest {
   account: Address;
 }
 
+export interface GetOrderStatusRequest {
+  hash: HexString;
+}
+
 export interface GetOrderBookRequest {
   assetId: bigint;
   epoch: bigint;
@@ -484,6 +488,36 @@ export type JsonAssetSnapshot = ProtocolJson<AssetSnapshot>;
 
 export interface HealthResponse {
   status: "ok";
+}
+
+export interface OrderStatusOrder {
+  hash: HexString;
+  status: "open" | "partially-filled" | "filled" | "cancelled" | "expired" | "rejected" | "unknown";
+  originalSize: bigint | null;
+  filledSize: bigint | null;
+  remainingSize: bigint | null;
+  cancelledSize: bigint | null;
+  reason?: string;
+}
+
+export interface OrderStatusResponse {
+  hash: HexString;
+  kind: "placement" | "cancellation" | "cancel-replace" | null;
+  processingStatus: "pending" | "completed" | "unknown";
+  outcome:
+    | "accepted"
+    | "rejected"
+    | "cancelled"
+    | "cancel-failed"
+    | "replaced"
+    | "cancelled-replacement-rejected"
+    | "cancel-replace-failed"
+    | null;
+  reason?: string;
+  order?: OrderStatusOrder;
+  targetOrder?: OrderStatusOrder;
+  replacementOrder?: OrderStatusOrder;
+  targetOrders?: OrderStatusOrder[];
 }
 
 export interface BalanceResponse {
