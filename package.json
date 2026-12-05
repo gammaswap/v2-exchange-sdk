@@ -158,7 +158,8 @@
     "url": "git+ssh://git@github.com/gammaswap/v2-exchange-sdk.git"
   },
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com/@gammaswap"
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   },
   "bugs": {
     "url": "https://github.com/gammaswap/v2-exchange-sdk/issues"
