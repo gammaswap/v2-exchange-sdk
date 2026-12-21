@@ -172,8 +172,13 @@
   "peerDependencies": {
     "ethers": "^6.17.0"
   },
+  "pnpm": {
+    "overrides": {
+      "ws@8": "8.23.4"
+    }
+  },
   "dependencies": {
-    "ws": "^8.14.2"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
