@@ -9,7 +9,7 @@ import {
   Eip712CancelReplace,
   Eip712Claim,
   Eip712Deposit,
-  Eip712Invalidate,
+  Eip712Rollback,
   Eip712OnchainDeposit,
   Eip712Order,
   Eip712Pause,
@@ -31,7 +31,7 @@ import {
   DEPOSIT_ORDER_TYPEHASH,
   DEPOSIT_SWEEP_ORDER_TYPEHASH,
   FILL_ORDER_TYPEHASH,
-  INVALIDATE_ORDER_TYPEHASH,
+  ROLLBACK_ORDER_TYPEHASH,
   PAUSE_ORDER_TYPEHASH,
   RESOLUTION_ORDER_TYPEHASH,
   REVOKE_AGENT_ORDER_TYPEHASH,
@@ -667,7 +667,7 @@ function getPauseStructHash(order: Eip712Pause): string {
   );
 }
 
-function getInvalidateStructHash(order: Eip712Invalidate): string {
+function getRollbackStructHash(order: Eip712Rollback): string {
   return keccak256(
     abi.encode(
       [
@@ -680,7 +680,7 @@ function getInvalidateStructHash(order: Eip712Invalidate): string {
         "uint128", // id
       ],
       [
-        INVALIDATE_ORDER_TYPEHASH,
+        ROLLBACK_ORDER_TYPEHASH,
         order.typ,
         order.nonce,
         order.signer,
@@ -699,11 +699,11 @@ export function hashCancelReplaceOrderJS(
   return hashTypedDataStruct(getCancelReplaceStructHash(order), domain);
 }
 
-export function hashInvalidateOrderJS(
-  order: Eip712Invalidate,
+export function hashRollbackOrderJS(
+  order: Eip712Rollback,
   domain: TypedDataDomain = EXCHANGE_DOMAIN,
 ): string {
-  const structHash = getInvalidateStructHash(order);
+  const structHash = getRollbackStructHash(order);
   return hashTypedDataStruct(structHash, domain);
 }
 

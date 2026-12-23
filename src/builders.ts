@@ -7,7 +7,7 @@ import {
   parseEip712CancelReplace,
   parseEip712Claim,
   parseEip712Deposit,
-  parseEip712Invalidate,
+  parseEip712Rollback,
   parseEip712OnchainDeposit,
   parseEip712Order,
   parseEip712Pause,
@@ -19,7 +19,7 @@ import {
   parseSignedCancelReplaceMessage,
   parseSignedClaimMessage,
   parseSignedDepositMessage,
-  parseSignedInvalidateMessage,
+  parseSignedRollbackMessage,
   parseSignedOrderMessage,
   parseSignedPauseMessage,
   parseSignedResolutionMessage,
@@ -31,7 +31,7 @@ import {
   toJsonEip712CancelReplace,
   toJsonEip712Claim,
   toJsonEip712Deposit,
-  toJsonEip712Invalidate,
+  toJsonEip712Rollback,
   toJsonEip712OnchainDeposit,
   toJsonEip712Order,
   toJsonEip712Pause,
@@ -43,7 +43,7 @@ import {
   toJsonSignedCancelReplaceMessage,
   toJsonSignedClaimMessage,
   toJsonSignedDepositMessage,
-  toJsonSignedInvalidateMessage,
+  toJsonSignedRollbackMessage,
   toJsonSignedOrderMessage,
   toJsonSignedPauseMessage,
   toJsonSignedResolutionMessage,
@@ -63,8 +63,8 @@ import type {
   Eip712ClaimInput,
   Eip712Deposit,
   Eip712DepositInput,
-  Eip712Invalidate,
-  Eip712InvalidateInput,
+  Eip712Rollback,
+  Eip712RollbackInput,
   Eip712OnchainDeposit,
   Eip712OnchainDepositInput,
   Eip712Order,
@@ -83,7 +83,7 @@ import type {
   JsonEip712CancelReplace,
   JsonEip712Claim,
   JsonEip712Deposit,
-  JsonEip712Invalidate,
+  JsonEip712Rollback,
   JsonEip712OnchainDeposit,
   JsonEip712Order,
   JsonEip712Pause,
@@ -95,7 +95,7 @@ import type {
   JsonSignedCancelReplaceMessage,
   JsonSignedClaimMessage,
   JsonSignedDepositMessage,
-  JsonSignedInvalidateMessage,
+  JsonSignedRollbackMessage,
   JsonSignedOrderMessage,
   JsonSignedPauseMessage,
   JsonSignedResolutionMessage,
@@ -107,7 +107,7 @@ import type {
   SignedCancelReplaceMessage,
   SignedClaimMessage,
   SignedDepositMessage,
-  SignedInvalidateMessage,
+  SignedRollbackMessage,
   SignedOrderMessage,
   SignedPauseMessage,
   SignedResolutionMessage,
@@ -125,7 +125,7 @@ export type BuildApproveAgentInput = Omit<Eip712ApproveAgentInput, "typ">;
 export type BuildRevokeAgentInput = Omit<Eip712RevokeAgentInput, "typ">;
 export type BuildResolutionInput = Omit<Eip712ResolutionInput, "typ">;
 export type BuildPauseInput = Omit<Eip712PauseInput, "typ">;
-export type BuildInvalidateInput = Omit<Eip712InvalidateInput, "typ">;
+export type BuildRollbackInput = Omit<Eip712RollbackInput, "typ">;
 export type BuildOnchainDepositInput = Omit<Eip712OnchainDepositInput, "typ">;
 export type BuildAgentApprovalInput = Omit<Eip712AgentApprovalInput, "approvalSignature">;
 
@@ -173,8 +173,8 @@ export function buildPause(input: BuildPauseInput): Eip712Pause {
   return parseEip712Pause({ ...input, typ: OrderType.PAUSE });
 }
 
-export function buildInvalidate(input: BuildInvalidateInput): Eip712Invalidate {
-  return parseEip712Invalidate({ ...input, typ: OrderType.INVALIDATE });
+export function buildRollback(input: BuildRollbackInput): Eip712Rollback {
+  return parseEip712Rollback({ ...input, typ: OrderType.ROLLBACK });
 }
 
 export function buildOnchainDeposit(input: BuildOnchainDepositInput): Eip712OnchainDeposit {
@@ -256,11 +256,11 @@ export interface BuildSignedPauseMessageInput extends Omit<
   pause: Eip712PauseInput;
 }
 
-export interface BuildSignedInvalidateMessageInput extends Omit<
-  ProtocolInput<SignedInvalidateMessage>,
-  "invalidate"
+export interface BuildSignedRollbackMessageInput extends Omit<
+  ProtocolInput<SignedRollbackMessage>,
+  "rollback"
 > {
-  invalidate: Eip712InvalidateInput;
+  rollback: Eip712RollbackInput;
 }
 
 export function buildSignedOrderMessage(input: BuildSignedOrderMessageInput): SignedOrderMessage {
@@ -321,10 +321,10 @@ export function buildSignedPauseMessage(input: BuildSignedPauseMessageInput): Si
   return parseSignedPauseMessage(input);
 }
 
-export function buildSignedInvalidateMessage(
-  input: BuildSignedInvalidateMessageInput,
-): SignedInvalidateMessage {
-  return parseSignedInvalidateMessage(input);
+export function buildSignedRollbackMessage(
+  input: BuildSignedRollbackMessageInput,
+): SignedRollbackMessage {
+  return parseSignedRollbackMessage(input);
 }
 
 export function buildOrderJson(input: BuildOrderInput): JsonEip712Order {
@@ -367,8 +367,8 @@ export function buildPauseJson(input: BuildPauseInput): JsonEip712Pause {
   return toJsonEip712Pause(buildPause(input));
 }
 
-export function buildInvalidateJson(input: BuildInvalidateInput): JsonEip712Invalidate {
-  return toJsonEip712Invalidate(buildInvalidate(input));
+export function buildRollbackJson(input: BuildRollbackInput): JsonEip712Rollback {
+  return toJsonEip712Rollback(buildRollback(input));
 }
 
 export function buildOnchainDepositJson(input: BuildOnchainDepositInput): JsonEip712OnchainDeposit {
@@ -439,8 +439,8 @@ export function buildSignedPauseMessageJson(
   return toJsonSignedPauseMessage(buildSignedPauseMessage(input));
 }
 
-export function buildSignedInvalidateMessageJson(
-  input: BuildSignedInvalidateMessageInput,
-): JsonSignedInvalidateMessage {
-  return toJsonSignedInvalidateMessage(buildSignedInvalidateMessage(input));
+export function buildSignedRollbackMessageJson(
+  input: BuildSignedRollbackMessageInput,
+): JsonSignedRollbackMessage {
+  return toJsonSignedRollbackMessage(buildSignedRollbackMessage(input));
 }

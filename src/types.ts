@@ -148,7 +148,7 @@ export interface Eip712Pause {
   isPause: boolean;
 }
 
-export interface Eip712Invalidate {
+export interface Eip712Rollback {
   typ: bigint;
   nonce: bigint;
   signer: Address;
@@ -247,8 +247,8 @@ export interface SignedPauseMessage {
   signature: HexString;
 }
 
-export interface SignedInvalidateMessage {
-  invalidate: Eip712Invalidate;
+export interface SignedRollbackMessage {
+  rollback: Eip712Rollback;
   chainId: bigint;
   orderHash: HexString;
   signature: HexString;
@@ -260,7 +260,7 @@ export interface PauseEntry {
   isPause: boolean;
 }
 
-export interface InvalidateEntry {
+export interface RollbackEntry {
   auth: Auth;
   arrivalTime: bigint;
   id: bigint;
@@ -377,7 +377,7 @@ export type JsonEip712ApproveAgent = ProtocolJson<Eip712ApproveAgent>;
 export type JsonEip712RevokeAgent = ProtocolJson<Eip712RevokeAgent>;
 export type JsonEip712Resolution = ProtocolJson<Eip712Resolution>;
 export type JsonEip712Pause = ProtocolJson<Eip712Pause>;
-export type JsonEip712Invalidate = ProtocolJson<Eip712Invalidate>;
+export type JsonEip712Rollback = ProtocolJson<Eip712Rollback>;
 export type JsonEip712OnchainDeposit = ProtocolJson<Eip712OnchainDeposit>;
 export type JsonEip712AgentApproval = ProtocolJson<Eip712AgentApproval>;
 
@@ -391,7 +391,7 @@ export type JsonSignedApproveAgentMessage = ProtocolJson<SignedApproveAgentMessa
 export type JsonSignedRevokeAgentMessage = ProtocolJson<SignedRevokeAgentMessage>;
 export type JsonSignedResolutionMessage = ProtocolJson<SignedResolutionMessage>;
 export type JsonSignedPauseMessage = ProtocolJson<SignedPauseMessage>;
-export type JsonSignedInvalidateMessage = ProtocolJson<SignedInvalidateMessage>;
+export type JsonSignedRollbackMessage = ProtocolJson<SignedRollbackMessage>;
 
 export type Eip712OrderInput = ProtocolInput<Eip712Order>;
 export type Eip712CancelInput = ProtocolInput<Eip712Cancel>;
@@ -403,7 +403,7 @@ export type Eip712ApproveAgentInput = ProtocolInput<Eip712ApproveAgent>;
 export type Eip712RevokeAgentInput = ProtocolInput<Eip712RevokeAgent>;
 export type Eip712ResolutionInput = ProtocolInput<Eip712Resolution>;
 export type Eip712PauseInput = ProtocolInput<Eip712Pause>;
-export type Eip712InvalidateInput = ProtocolInput<Eip712Invalidate>;
+export type Eip712RollbackInput = ProtocolInput<Eip712Rollback>;
 export type Eip712OnchainDepositInput = ProtocolInput<Eip712OnchainDeposit>;
 export type Eip712AgentApprovalInput = ProtocolInput<Eip712AgentApproval>;
 

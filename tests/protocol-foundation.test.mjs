@@ -113,8 +113,8 @@ const pauseJson = {
   isPause: true,
 };
 
-const invalidateJson = {
-  typ: OrderType.INVALIDATE.toString(),
+const rollbackJson = {
+  typ: OrderType.ROLLBACK.toString(),
   ...auth,
   id: "9",
 };
@@ -239,13 +239,13 @@ const actionCases = [
     typ: OrderType.PAUSE,
   },
   {
-    name: "invalidate",
-    json: invalidateJson,
-    parse: schemas.parseEip712Invalidate,
-    toJson: schemas.toJsonEip712Invalidate,
-    build: builders.buildInvalidate,
-    buildJson: builders.buildInvalidateJson,
-    typ: OrderType.INVALIDATE,
+    name: "rollback",
+    json: rollbackJson,
+    parse: schemas.parseEip712Rollback,
+    toJson: schemas.toJsonEip712Rollback,
+    build: builders.buildRollback,
+    buildJson: builders.buildRollbackJson,
+    typ: OrderType.ROLLBACK,
   },
   {
     name: "on-chain deposit",
@@ -335,11 +335,11 @@ const signedMessageCases = [
     buildJson: builders.buildSignedPauseMessageJson,
   },
   {
-    name: "invalidate",
-    bodyKey: "invalidate",
-    action: invalidateJson,
-    build: builders.buildSignedInvalidateMessage,
-    buildJson: builders.buildSignedInvalidateMessageJson,
+    name: "rollback",
+    bodyKey: "rollback",
+    action: rollbackJson,
+    build: builders.buildSignedRollbackMessage,
+    buildJson: builders.buildSignedRollbackMessageJson,
   },
 ];
 

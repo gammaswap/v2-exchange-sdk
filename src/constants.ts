@@ -17,7 +17,7 @@ export const OrderType = {
   CLAIM: 5n,
   PAUSE: 6n,
   ONCHAIN_DEPOSIT: 7n,
-  INVALIDATE: 60n,
+  ROLLBACK: 60n,
   AGENT_APPROVE: 61n,
   AGENT_REVOKE: 62n,
   CANCEL_REPLACE: 63n,
@@ -97,9 +97,9 @@ export const PAUSE_ORDER_TYPEHASH = keccak256(
   ),
 );
 
-export const INVALIDATE_ORDER_TYPEHASH = keccak256(
+export const ROLLBACK_ORDER_TYPEHASH = keccak256(
   Buffer.from(
-    "InvalidateOrder(uint8 typ,uint64 nonce,address signer,uint8 signatureType,address sender,uint128 id)",
+    "RollbackOrder(uint8 typ,uint64 nonce,address signer,uint8 signatureType,address sender,uint128 id)",
   ),
 );
 
