@@ -13,7 +13,7 @@ import {
   hashDepositOrderJS,
   hashFillOrderEntryJS,
   hashFillOrderJS,
-  hashInvalidateOrderJS,
+  hashRollbackOrderJS,
   hashOnchainDepositOrderEntryJS,
   hashOnchainDepositOrderJS,
   hashPauseOrderEntryJS,
@@ -98,7 +98,7 @@ const actions = {
   revokeAgent: { ...auth, typ: 62n },
   resolution: { ...auth, typ: 4n, assetId: 123n, epoch: 2n, price: 500000n },
   pause: { ...auth, typ: 6n, isPause: true },
-  invalidate: { ...auth, typ: 60n, id: 9n },
+  rollback: { ...auth, typ: 60n, id: 9n },
   onchainDeposit: {
     typ: 7n,
     id: 10n,
@@ -258,12 +258,12 @@ const vectors = {
     fn: hashPauseOrderJS,
     action: actions.pause,
   },
-  invalidate: {
-    hash: "0x9e5fcd3378a16413d1508f023924e1397f59624ba43055ff4a3fe06acfbeae99",
+  rollback: {
+    hash: "0x3a1777336007e8daeed40d5ab64a765b61a03e00f9acec87e2ee08d49d0cdf51",
     signature:
-      "0xe2b1a6b20d1398855ad1c65eb7157db1efca4fc7dbe156b23737afc524e72cfd5d3242230756c49834759aced1dcd62d29133fa495029fb8e1060e1a09ff9ed41c",
-    fn: hashInvalidateOrderJS,
-    action: actions.invalidate,
+      "0xb3e93ed6d0a0892fea18d05c78e006ca22eb20b15686e41c9fe9bbe18c1d3a6c3ced0f77fff57f223dfc49af92ca5997e96dcf1778e27ccfdf21f05e32bfb1da1b",
+    fn: hashRollbackOrderJS,
+    action: actions.rollback,
   },
   onchainDeposit: {
     hash: "0xe1310930573e755d49f3720283c27b99e51f931f69ee6f9ba674e8023dd87a45",

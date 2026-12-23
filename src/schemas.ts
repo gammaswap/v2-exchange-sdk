@@ -18,7 +18,7 @@ import type {
   Eip712CancelReplace,
   Eip712Claim,
   Eip712Deposit,
-  Eip712Invalidate,
+  Eip712Rollback,
   Eip712OnchainDeposit,
   Eip712Order,
   Eip712Pause,
@@ -71,7 +71,7 @@ import type {
   SignedCancelReplaceMessage,
   SignedClaimMessage,
   SignedDepositMessage,
-  SignedInvalidateMessage,
+  SignedRollbackMessage,
   SignedOrderMessage,
   SignedPauseMessage,
   SignedResolutionMessage,
@@ -114,7 +114,7 @@ export type Eip712Action =
   | Eip712RevokeAgent
   | Eip712Resolution
   | Eip712Pause
-  | Eip712Invalidate
+  | Eip712Rollback
   | Eip712OnchainDeposit;
 
 export type Eip712ActionJson =
@@ -128,7 +128,7 @@ export type Eip712ActionJson =
   | ProtocolJson<Eip712RevokeAgent>
   | ProtocolJson<Eip712Resolution>
   | ProtocolJson<Eip712Pause>
-  | ProtocolJson<Eip712Invalidate>
+  | ProtocolJson<Eip712Rollback>
   | ProtocolJson<Eip712OnchainDeposit>;
 
 const signatureTypeValues = new Set<bigint>(Object.values(SignatureType));
@@ -560,8 +560,8 @@ export const eip712PauseSchema = objectSchema<Eip712Pause>({
   isPause: boolean,
 });
 
-export const eip712InvalidateSchema = objectSchema<Eip712Invalidate>({
-  typ: exactUint(OrderType.INVALIDATE),
+export const eip712RollbackSchema = objectSchema<Eip712Rollback>({
+  typ: exactUint(OrderType.ROLLBACK),
   nonce: uint64,
   signer: address,
   signatureType,
@@ -737,8 +737,8 @@ export const signedPauseMessageSchema = objectSchema<SignedPauseMessage>({
   signature: hexData,
 });
 
-export const signedInvalidateMessageSchema = objectSchema<SignedInvalidateMessage>({
-  invalidate: nested(eip712InvalidateSchema),
+export const signedRollbackMessageSchema = objectSchema<SignedRollbackMessage>({
+  rollback: nested(eip712RollbackSchema),
   chainId: uint256,
   orderHash: bytes32,
   signature: hexData,
@@ -1435,8 +1435,8 @@ export function parseEip712Pause(input: unknown): Eip712Pause {
   return eip712PauseSchema.parse(input);
 }
 
-export function parseEip712Invalidate(input: unknown): Eip712Invalidate {
-  return eip712InvalidateSchema.parse(input);
+export function parseEip712Rollback(input: unknown): Eip712Rollback {
+  return eip712RollbackSchema.parse(input);
 }
 
 export function parseEip712OnchainDeposit(input: unknown): Eip712OnchainDeposit {
@@ -1468,7 +1468,7 @@ export function parseEip712Action(input: unknown): Eip712Action {
   if (typ === OrderType.CLAIM) return parseEip712Claim(input);
   if (typ === OrderType.PAUSE) return parseEip712Pause(input);
   if (typ === OrderType.ONCHAIN_DEPOSIT) return parseEip712OnchainDeposit(input);
-  if (typ === OrderType.INVALIDATE) return parseEip712Invalidate(input);
+  if (typ === OrderType.ROLLBACK) return parseEip712Rollback(input);
   if (typ === OrderType.AGENT_APPROVE) return parseEip712ApproveAgent(input);
   if (typ === OrderType.AGENT_REVOKE) return parseEip712RevokeAgent(input);
 
@@ -1515,8 +1515,8 @@ export function parseSignedPauseMessage(input: unknown): SignedPauseMessage {
   return signedPauseMessageSchema.parse(input);
 }
 
-export function parseSignedInvalidateMessage(input: unknown): SignedInvalidateMessage {
-  return signedInvalidateMessageSchema.parse(input);
+export function parseSignedRollbackMessage(input: unknown): SignedRollbackMessage {
+  return signedRollbackMessageSchema.parse(input);
 }
 
 export function toJsonEip712Order(value: Eip712Order): ProtocolJson<Eip712Order> {
@@ -1563,8 +1563,8 @@ export function toJsonEip712Pause(value: Eip712Pause): ProtocolJson<Eip712Pause>
   return eip712PauseSchema.serialize(value);
 }
 
-export function toJsonEip712Invalidate(value: Eip712Invalidate): ProtocolJson<Eip712Invalidate> {
-  return eip712InvalidateSchema.serialize(value);
+export function toJsonEip712Rollback(value: Eip712Rollback): ProtocolJson<Eip712Rollback> {
+  return eip712RollbackSchema.serialize(value);
 }
 
 export function toJsonEip712OnchainDeposit(
@@ -1607,8 +1607,8 @@ export function toJsonEip712Action(action: Eip712Action): Eip712ActionJson {
   if (action.typ === OrderType.ONCHAIN_DEPOSIT) {
     return toJsonEip712OnchainDeposit(action as Eip712OnchainDeposit);
   }
-  if (action.typ === OrderType.INVALIDATE) {
-    return toJsonEip712Invalidate(action as Eip712Invalidate);
+  if (action.typ === OrderType.ROLLBACK) {
+    return toJsonEip712Rollback(action as Eip712Rollback);
   }
   if (action.typ === OrderType.AGENT_APPROVE) {
     return toJsonEip712ApproveAgent(action as Eip712ApproveAgent);
@@ -1680,10 +1680,10 @@ export function toJsonSignedPauseMessage(
   return signedPauseMessageSchema.serialize(value);
 }
 
-export function toJsonSignedInvalidateMessage(
-  value: SignedInvalidateMessage,
-): ProtocolJson<SignedInvalidateMessage> {
-  return signedInvalidateMessageSchema.serialize(value);
+export function toJsonSignedRollbackMessage(
+  value: SignedRollbackMessage,
+): ProtocolJson<SignedRollbackMessage> {
+  return signedRollbackMessageSchema.serialize(value);
 }
 
 export function stringifyProtocolJson(value: unknown): string {
